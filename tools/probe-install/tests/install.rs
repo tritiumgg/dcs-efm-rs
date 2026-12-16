@@ -281,8 +281,8 @@ fn a_log_that_cannot_be_deleted_stops_the_uninstall_before_any_mod_file_is_remov
     let (src, sg) = (staged(&t), saved(&t));
     install(&sg, &src).unwrap();
     write(&log_path(&sg, 1), b"held open");
-    // On Unix, a file in a read-only folder cannot be deleted, as DCS's open log
-    // cannot be on Windows.
+    // On Unix, a file in a read-only folder cannot be deleted; this stands in for a
+    // log the tool cannot delete.
     let logs_dir = sg.join("Logs");
     fs::set_permissions(&logs_dir, fs::Permissions::from_mode(0o555)).unwrap();
     let dest = Temp::new("rolog-logs");
@@ -291,7 +291,7 @@ fn a_log_that_cannot_be_deleted_stops_the_uninstall_before_any_mod_file_is_remov
     let e = e.unwrap_err();
     assert!(e.message.contains("cannot delete it"), "{e}");
     assert_no_mod_file_removed(&sg, &log_path(&sg, 1));
-    // The copy stays, and matches, so a second run after DCS stops can finish.
+    // The copy stays, and matches, so a second run can finish.
     assert_eq!(
         fs::read(dest.0.join("efm-probe-1.log")).unwrap(),
         b"held open"
@@ -327,4 +327,52 @@ fn the_command_line_runs_each_command() {
     let o = run(&[&"uninstall", &"--saved-games", &sg, &"--logs-to", &logs.0]);
     assert!(o.status.success(), "{o:?}");
     assert_eq!(snapshot(&sg), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_probe_folder_is_reported_and_uninstall_still_lists_what_it_removed() {
+    let t = Temp::new("link");
+    let (src, sg) = (staged(&t), saved(&t));
+    install(&sg, &src).unwrap();
+    let outside = t.0.join("outside.miz");
+    write(&outside, b"not ours");
+    std::os::unix::fs::symlink(&outside, sg.join(MISSIONS_DIR).join("link.miz")).unwrap();
+
+    let st = status(&sg).unwrap().join("\n");
+    assert!(
+        st.contains("Missions/efm-probe/link.miz: not a regular file"),
+        "{st}"
+    );
+
+    let logs = Temp::new("link-logs");
+    let done = uninstall(&sg, Some(&logs.0)).unwrap().join("\n");
+    assert!(done.contains("removed Missions/efm-probe/a.miz"), "{done}");
+    assert!(
+        done.contains("left Missions/efm-probe/link.miz: not a regular file"),
+        "{done}"
+    );
+    assert!(
+        done.contains("left Missions/efm-probe/: not empty"),
+        "{done}"
+    );
+    assert!(!sg.join(MOD_DIR).exists());
+    assert_eq!(fs::read(&outside).unwrap(), b"not ours");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_logs_to_with_a_log_name_stops_the_uninstall_with_nothing_deleted() {
+    let t = Temp::new("destlink");
+    let (src, sg) = (staged(&t), saved(&t));
+    install(&sg, &src).unwrap();
+    write(&log_path(&sg, 1), b"only copy");
+    let logs = Temp::new("destlink-logs");
+    // A link to the log itself would compare equal to it.
+    std::os::unix::fs::symlink(log_path(&sg, 1), logs.0.join("efm-probe-1.log")).unwrap();
+    let before = snapshot(&sg);
+    let e = uninstall(&sg, Some(&logs.0)).unwrap_err();
+    assert!(e.message.contains("symbolic link"), "{e}");
+    assert_eq!(snapshot(&sg), before);
+    assert_eq!(fs::read(log_path(&sg, 1)).unwrap(), b"only copy");
 }

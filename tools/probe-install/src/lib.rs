@@ -15,10 +15,14 @@
 //! copied. Paths use `/`.
 //!
 //! [`uninstall`] moves the probe logs out first: it copies each one, compares the copy
-//! with the log byte for byte, and deletes the log only then. If a log cannot be
-//! copied or deleted, for example while DCS holds it open, it stops before it removes
-//! any mod file. It then removes only the files the manifest lists, each folder the
-//! manifest lists once it is empty, and the manifest.
+//! with the log byte for byte, and deletes the log only then. On Windows it first
+//! opens each log with a share mode that lets no other program read or write it, and
+//! holds that handle through the copy, the comparison and the delete; if another
+//! program has the log open, the open fails and uninstall reports it. If a log
+//! cannot be opened, copied, compared or deleted, it stops before it removes any mod
+//! file. It then removes only the files the manifest lists, the manifest, and each
+//! folder the manifest lists once it is empty. Whether DCS keeps its log open in a
+//! way that this open detects is \[unverified\].
 
 #![deny(unsafe_code)]
 
@@ -183,23 +187,45 @@ struct Copy {
     to: String,
 }
 
-/// Lists the regular files under `dir`, as `/`-separated paths relative to it,
-/// sorted. Fails on a symbolic link or a name that is not plain UTF-8.
-fn walk(dir: &Path) -> Result<Vec<String>, Error> {
-    fn go(base: &Path, rel: &str, out: &mut Vec<String>) -> Result<(), Error> {
+/// What [`walk`] found under a folder.
+#[derive(Default)]
+struct Walk {
+    /// The regular files, as `/`-separated paths relative to the folder, sorted.
+    files: Vec<String>,
+    /// What it could not list or skipped, such as a symbolic link or a name that is
+    /// not plain UTF-8: a path relative to the folder (empty for the folder itself)
+    /// and the reason.
+    problems: Vec<(String, String)>,
+}
+
+/// Lists the regular files under `dir`. It does not follow symbolic links.
+fn walk(dir: &Path) -> Walk {
+    fn go(base: &Path, rel: &str, out: &mut Walk) {
         let dir = if rel.is_empty() {
             base.to_path_buf()
         } else {
             at(base, rel)
         };
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => {
+                return out
+                    .problems
+                    .push((rel.to_owned(), format!("cannot list: {e}")));
+            }
+        };
         let mut names = Vec::new();
-        for e in fs::read_dir(&dir).map_err(|e| io_err("cannot list", &dir, e))? {
-            let e = e.map_err(|e| io_err("cannot list", &dir, e))?;
-            let name = e
-                .file_name()
-                .into_string()
-                .map_err(|n| Error::new(format!("{}: name is not UTF-8: {n:?}", dir.display())))?;
-            names.push(name);
+        for e in entries {
+            match e.map(|e| e.file_name().into_string()) {
+                Ok(Ok(name)) => names.push(name),
+                Ok(Err(n)) => out.problems.push((
+                    rel.to_owned(),
+                    format!("holds a name that is not UTF-8: {n:?}"),
+                )),
+                Err(e) => out
+                    .problems
+                    .push((rel.to_owned(), format!("cannot list: {e}"))),
+            }
         }
         names.sort();
         for name in names {
@@ -209,26 +235,22 @@ fn walk(dir: &Path) -> Result<Vec<String>, Error> {
                 format!("{rel}/{name}")
             };
             if !plain(&r) || name.contains('\n') {
-                return Err(Error::new(format!("unsupported file name: {r:?}")));
+                out.problems.push((r, "unsupported file name".to_owned()));
+                continue;
             }
-            let p = at(base, &r);
-            let m = fs::symlink_metadata(&p).map_err(|e| io_err("cannot read", &p, e))?;
-            if m.is_dir() {
-                go(base, &r, out)?;
-            } else if m.is_file() {
-                out.push(r);
-            } else {
-                return Err(Error::new(format!(
-                    "{} is not a regular file or folder",
-                    p.display()
-                )));
+            match fs::symlink_metadata(at(base, &r)) {
+                Ok(m) if m.is_dir() => go(base, &r, out),
+                Ok(m) if m.is_file() => out.files.push(r),
+                Ok(_) => out
+                    .problems
+                    .push((r, "not a regular file or folder".to_owned())),
+                Err(e) => out.problems.push((r, format!("cannot read: {e}"))),
             }
         }
-        Ok(())
     }
-    let mut out = Vec::new();
-    go(dir, "", &mut out)?;
-    Ok(out)
+    let mut out = Walk::default();
+    go(dir, "", &mut out);
+    out
 }
 
 /// The files to copy from a staged mod folder.
@@ -239,7 +261,11 @@ fn plan(source: &Path) -> Result<Vec<Copy>, Error> {
     }
     let mut copies = Vec::new();
     let mut missions = 0;
-    for rel in walk(source)? {
+    let w = walk(source);
+    if let Some((rel, why)) = w.problems.first() {
+        return Err(Error::new(format!("{}: {why}", at(source, rel).display())));
+    }
+    for rel in w.files {
         if rel == MANIFEST {
             return Err(Error::new(format!(
                 "the source holds a file named {MANIFEST}"
@@ -432,14 +458,19 @@ fn probe_logs(saved: &Path) -> Result<Vec<String>, Error> {
 
 /// True if the two files hold the same bytes. Reads both in pieces.
 fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
-    let (mut fa, mut fb) = (fs::File::open(a)?, fs::File::open(b)?);
+    same_content(&mut fs::File::open(a)?, &mut fs::File::open(b)?)
+}
+
+/// True if the two open files hold the same bytes, read from their current
+/// positions. Reads both in pieces.
+fn same_content(fa: &mut fs::File, fb: &mut fs::File) -> io::Result<bool> {
     if fa.metadata()?.len() != fb.metadata()?.len() {
         return Ok(false);
     }
     let (mut ba, mut bb) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
     loop {
-        let n = read_full(&mut fa, &mut ba)?;
-        let m = read_full(&mut fb, &mut bb)?;
+        let n = read_full(fa, &mut ba)?;
+        let m = read_full(fb, &mut bb)?;
         if n != m || ba[..n] != bb[..m] {
             return Ok(false);
         }
@@ -460,24 +491,81 @@ fn read_full(f: &mut fs::File, buf: &mut [u8]) -> io::Result<usize> {
     Ok(n)
 }
 
-/// Copies one log to `dest`, checks the copy byte for byte, then deletes the log.
+/// Opens a log for reading so that no other program can read or write it while the
+/// handle is open, and fails if another program has it open. It shares only delete
+/// access, so this program can still delete the log through its path.
+#[cfg(windows)]
+fn open_log(from: &Path) -> Result<fs::File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_DELETE)
+        .open(from)
+        .map_err(|e| {
+            if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
+                format!("another program has it open (DCS may still be running): {e}")
+            } else {
+                format!("cannot open it: {e}")
+            }
+        })
+}
+
+/// Opens a log for reading. Unix has no share modes, so this cannot tell whether
+/// another program has it open.
+#[cfg(not(windows))]
+fn open_log(from: &Path) -> Result<fs::File, String> {
+    fs::File::open(from).map_err(|e| format!("cannot open it: {e}"))
+}
+
+/// Refuses a `dest` that is a symbolic link: it could point at the log itself, so
+/// the comparison would pass with no copy made.
+fn check_not_link(dest: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(dest) {
+        Ok(m) if m.file_type().is_symlink() => Err(format!(
+            "{} is a symbolic link; move it away first",
+            dest.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Copies one log to `dest`, checks the copy byte for byte, then deletes the log, all
+/// through one handle opened by [`open_log`].
 fn move_log(from: &Path, dest: &Path) -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    check_not_link(dest)?;
+    let mut log = open_log(from)?;
     if !exists(dest) {
         let mut part = dest.as_os_str().to_owned();
         part.push(".part");
         let part = PathBuf::from(part);
-        fs::copy(from, &part).map_err(|e| {
+        let copied = (|| -> io::Result<()> {
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&part)?;
+            io::copy(&mut log, &mut out)?;
+            out.sync_all()
+        })();
+        if let Err(e) = copied {
             let _ = fs::remove_file(&part);
-            format!("cannot copy it to {}: {e}", part.display())
-        })?;
+            return Err(format!("cannot copy it to {}: {e}", part.display()));
+        }
         fs::rename(&part, dest).map_err(|e| format!("cannot rename {}: {e}", part.display()))?;
     }
-    match same_bytes(from, dest) {
+    let same = log
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| same_content(&mut log, &mut fs::File::open(dest)?));
+    match same {
         Ok(true) => {}
         Ok(false) => return Err(format!("its copy {} differs", dest.display())),
         Err(e) => return Err(format!("cannot compare it with {}: {e}", dest.display())),
     }
-    fs::remove_file(from).map_err(|e| format!("cannot delete it: {e}"))
+    let deleted = fs::remove_file(from).map_err(|e| format!("cannot delete it: {e}"));
+    drop(log);
+    deleted
 }
 
 /// Moves the probe logs to `logs_to`, then removes what the manifest lists. Refuses,
@@ -507,6 +595,7 @@ pub fn uninstall(saved: &Path, logs_to: Option<&Path>) -> Result<Vec<String>, Er
     let logs_dir = at(saved, LOGS_DIR);
     for name in &logs {
         let d = dest.join(name);
+        check_not_link(&d).map_err(Error::new)?;
         if exists(&d) {
             let same = same_bytes(&logs_dir.join(name), &d).unwrap_or(false);
             if !same {
@@ -527,7 +616,7 @@ pub fn uninstall(saved: &Path, logs_to: Option<&Path>) -> Result<Vec<String>, Er
         if let Err(e) = move_log(&from, &dest.join(name)) {
             return Err(Error {
                 message: format!(
-                    "log {}: {e}; stopped before removing any mod file (is DCS running?)",
+                    "log {}: {e}; stopped before removing any mod file",
                     from.display()
                 ),
                 done,
@@ -566,8 +655,12 @@ pub fn uninstall(saved: &Path, logs_to: Option<&Path>) -> Result<Vec<String>, Er
             }
         }
     }
-    for extra in extra_files(saved, &listed)? {
-        done.push(format!("left {extra}: not installed by probe-install"));
+    let (extra, problems) = extra_files(saved, &listed);
+    for f in extra {
+        done.push(format!("left {f}: not installed by probe-install"));
+    }
+    for (f, why) in problems {
+        done.push(format!("left {f}: {why}"));
     }
     if failed {
         return Err(Error {
@@ -591,22 +684,39 @@ pub fn uninstall(saved: &Path, logs_to: Option<&Path>) -> Result<Vec<String>, Er
     Ok(done)
 }
 
-/// Files in the probe folders that are neither listed nor the manifest.
-fn extra_files(saved: &Path, listed: &BTreeSet<&str>) -> Result<Vec<String>, Error> {
-    let mut extra = Vec::new();
+/// Files in the probe folders that are neither listed nor the manifest, and what
+/// the walk of those folders could not list or skipped (path and reason). Paths are
+/// relative to `<saved>`.
+#[allow(clippy::type_complexity)]
+fn extra_files(saved: &Path, listed: &BTreeSet<&str>) -> (Vec<String>, Vec<(String, String)>) {
+    let (mut extra, mut problems) = (Vec::new(), Vec::new());
     for dir in [MOD_DIR, MISSIONS_DIR] {
         let p = at(saved, dir);
-        if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
-            continue;
+        match fs::symlink_metadata(&p) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => {
+                problems.push((dir.to_owned(), "not a folder".to_owned()));
+                continue;
+            }
+            Err(_) => continue,
         }
-        for rel in walk(&p)? {
+        let w = walk(&p);
+        for rel in w.files {
             let f = format!("{dir}/{rel}");
             if !listed.contains(f.as_str()) && f != format!("{MOD_DIR}/{MANIFEST}") {
                 extra.push(f);
             }
         }
+        for (rel, why) in w.problems {
+            let f = if rel.is_empty() {
+                dir.to_owned()
+            } else {
+                format!("{dir}/{rel}")
+            };
+            problems.push((f, why));
+        }
     }
-    Ok(extra)
+    (extra, problems)
 }
 
 /// Describes what is installed: the manifest's files and whether each exists, other
@@ -636,9 +746,16 @@ pub fn status(saved: &Path) -> Result<Vec<String>, Error> {
             }
         }
     }
-    let extra = extra_files(saved, &listed)?;
+    let (extra, problems) = extra_files(saved, &listed);
     out.push(format!("other files in the probe folders: {}", extra.len()));
     out.extend(extra.iter().map(|f| format!("  {f}")));
+    if !problems.is_empty() {
+        out.push(format!(
+            "not checked in the probe folders: {}",
+            problems.len()
+        ));
+        out.extend(problems.iter().map(|(f, why)| format!("  {f}: {why}")));
+    }
     let logs = probe_logs(saved)?;
     out.push(format!("probe logs: {}", logs.len()));
     out.extend(logs.iter().map(|l| format!("  {LOGS_DIR}/{l}")));
