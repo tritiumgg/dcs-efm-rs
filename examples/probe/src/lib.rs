@@ -44,11 +44,12 @@ pub const SAMPLE_EVERY: u64 = 100;
 
 /// At most this many sampled calls are written per frame. In the committed traces,
 /// a frame holds at most 750 sampled calls (`fixtures/dcs-2.9.33.31054/
-/// axis-commands.log`, a spawn frame) [seen in DCS 2.9.33]. One loading frame, 11.7 s
-/// before the first `ed_fm_simulate`, held 4,335 (3,876 of them `ed_fm_get_param`)
-/// [seen in DCS 2.9.33]; that log is not a fixture, so no test covers it. The cap
-/// keeps 2x margin over it. The cap sizes nothing: at about 70 bytes per line, a full
-/// frame is about 0.7 MB of the 8 MB log buffer ([`sink::BUFFER_BYTES`]).
+/// axis-commands.log`, a spawn frame) [seen in DCS 2.9.33]. In a hot-start probe run
+/// of DCS 2.9.33 (raw log, not a fixture), the loading frame, 11.7 s before the first
+/// `ed_fm_simulate`, held 4,325 sampled calls (3,876 of them `ed_fm_get_param`)
+/// [seen in DCS 2.9.33]; no test covers it. The cap keeps 2x margin over it. The cap
+/// sizes nothing: at about 70 bytes per line, a full frame is about 0.7 MB of the
+/// 8 MB log buffer ([`sink::BUFFER_BYTES`]).
 pub const MAX_SAMPLED_PER_FRAME: u64 = 10_000;
 
 /// Exports whose every call is written: life cycle, input, fuel set, damage, flags and
