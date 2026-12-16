@@ -2,7 +2,7 @@
 -- number here is a made-up round test value, not data of any aircraft. The field
 -- names follow ED's own aircraft definitions in the DCS install (read from ED's files) [unverified].
 
--- Stock shape in DCS's shared shapes folder; no model ships with this mod [unverified].
+-- Stock shape in DCS's shared shapes folder; no model ships with this mod. DCS draws it for the probe [seen in DCS 2.9.33].
 local SHAPE = "uh-60a" -- a stock shape name; its digits are part of the name, not a test value
 
 -- One wheel of the suspension table DCS passes to the EFM's ground model [unverified].
@@ -111,6 +111,7 @@ local probe =
 	RCS            = 3, -- test value
 	IR_emission_coeff = 0.2, -- test value
 	crew_size      = 1, -- test value
+	Rate           = 20, -- test value; DCS's unit database refuses a unit without Rate [seen in DCS 2.9.33]
 
 	engines_nozzles =
 	{
