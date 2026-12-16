@@ -88,7 +88,7 @@ pub fn parse_ranges(s: &str) -> Result<Vec<RangeInclusive<u64>>, String> {
 pub enum Error {
     /// A line does not parse as probe log format 1.
     Parse(replay::Error),
-    /// The log has fewer `H` lines than [`Options::spawn`].
+    /// [`Options::spawn`] is 0, or the log has fewer `H` lines than it.
     NoSpawn {
         /// The spawn asked for.
         spawn: usize,
@@ -178,7 +178,7 @@ pub fn cut(log: &str, opts: &Options) -> Result<Cut, Error> {
     let lines_in = parsed.len() + usize::from(partial_line.is_some());
     if let Some(spawn) = opts.spawn {
         let starts = spawn_starts(&parsed);
-        let Some(&first) = starts.get(spawn - 1) else {
+        let Some(&first) = spawn.checked_sub(1).and_then(|i| starts.get(i)) else {
             return Err(Error::NoSpawn {
                 spawn,
                 spawns: starts.len(),

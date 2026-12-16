@@ -281,6 +281,17 @@ fn a_spawn_cut_keeps_only_that_spawns_lines() {
         }
     );
     assert!(e.to_string().contains("no spawn 3"), "{e}");
+    let opts = Options {
+        spawn: Some(0),
+        ..Options::default()
+    };
+    assert_eq!(
+        cut(&log, &opts).unwrap_err(),
+        Error::NoSpawn {
+            spawn: 0,
+            spawns: 2
+        }
+    );
 }
 
 #[test]

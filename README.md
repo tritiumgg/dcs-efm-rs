@@ -9,7 +9,7 @@ It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex dig
 | `crates/dcs-efm` | The binding: ED's API declared by hand, the `Efm` trait, typed values in aerospace axes, `export_efm!`, the panic barrier, `FakeDcs`, and probe log replay (feature `test-support`) |
 | `examples/probe` | `efm_probe.dll`: answers every call neutrally and logs it in DCS's raw values (format in `examples/probe/src/format.rs`) |
 | `examples/probe/mod` | The probe mod: a placeholder helicopter on a stock DCS shape that loads `efm_probe.dll` as its EFM. Its numbers are made-up test values |
-| `examples/probe/mod/Missions` | Probe missions made by script for probe recording in DCS 2.9.33.31054, each as a `.miz` and its unpacked source in `src/`: `t6-probe-hot` (hot start), `t7-probe-cold` (cold start) and `t7-probe-air` (air start at 500 m, 30 m/s, heading 090). One `efm-probe` near Kutaisi, Caucasus. Each `options` file is a placeholder that holds only a player name and the format: [unverified] minimal options file; not yet loaded in DCS. Rebuild a `.miz` from its folder with `zip -r -X <name>.miz mission options theatre warehouses l10n` |
+| `examples/probe/mod/Missions` | Probe missions made by script for probe recording in DCS 2.9.33.31054, each as a `.miz` and its unpacked source in `src/` (`mise run probe-mod` leaves `src/` out of the staged mod): `t6-probe-hot` (hot start), `t7-probe-cold` (cold start) and `t7-probe-air` (air start at 500 m, 30 m/s, heading 090). One `efm-probe` near Kutaisi, Caucasus. Each `options` file is a placeholder that holds only a player name and the format: [unverified] minimal options file; not yet loaded in DCS. Rebuild a `.miz` from its folder with `zip -r -X <name>.miz mission options theatre warehouses l10n` |
 | `fixtures/dcs-2.9.33.31054` | Probe logs from DCS 2.9.33.31054, cut with `tools/trace-cut`; `crates/dcs-efm/tests/replay.rs` replays each one. See the table below |
 | `tools/dll-check` | Checks a built DLL's export table against the header revision, and that it imports no dynamic C runtime or socket library |
 | `tools/trace-cut` | Cuts a probe log to a fixture that still replays: `cargo run -p trace-cut -- [--frames <n>] [--max-bytes <n>] [--ranges <list>] [--spawn <n>] <log> <out>`. It keeps every line but calls, every call the probe always logs, the first `--frames` frames (default 300) after each `ed_fm_configure`, and each frame with an `ed_fm_set_command`. `--ranges 6617-7918,9000` keeps the frames in those inclusive ranges in place of the frames with an `ed_fm_set_command`, and drops `ed_fm_set_command` calls outside the ranges and the configure windows. `--spawn <n>` cuts only the log's `n`th spawn, from the calls DCS makes just before its `H` line to the next spawn. It fails if the result is over `--max-bytes` (default 2,000,000) and drops a last line that has no line end |
@@ -23,7 +23,7 @@ Probe logs recorded in DCS 2.9.33.31054 with the probe missions, each at most 2,
 | `cold.log` | `t7-probe-cold`, no input devices | 1,878,393 | 201 | session 2, `--spawn 1 --frames 200` |
 | `hot.log` | `t6-probe-hot`, no input devices | 1,971,872 | 201 | session 2, `--spawn 2 --frames 200` |
 | `air.log` | `t7-probe-air`, no input devices; `ed_fm_make_balance` follows the start | 1,944,286 | 201 | session 2, `--spawn 3 --frames 200` |
-| `axis-commands.log` | `t6-probe-hot` with scripted `LoSetCommand` axis values on 2001, 2002, 2004 and 2087 (0.3125, then -0.6875), and a plugged-in pedal sending 2003 in every frame (up to 1,039 calls in one frame) | 1,932,773 | 506 | session 1, `--spawn 3 --frames 50 --ranges 6617-7918` |
+| `axis-commands.log` | `t6-probe-hot` with scripted `LoSetCommand` axis values on 2001, 2002, 2003, 2004 and 2087 (0.3125, then -0.6875; 2003 in frames 7192 and 7216), and a plugged-in pedal sending 2003 in every frame (up to 1,029 calls in one frame; up to 1,039 in `key-commands.log`) | 1,932,773 | 506 | session 1, `--spawn 3 --frames 50 --ranges 6617-7918` |
 | `key-commands.log` | The same spawn: scripted keyboard commands (193-204, 631, 632, 839, 66, 67, 1032-1034), which arrive under their own ids with value 0 | 1,848,456 | 44 | session 1, `--spawn 3 --frames 20 --ranges 3385,3505,3541,3959,4041,4057,4350,4423,4449,4777,4893,4945,5060,5224,5281,5570,5736,5794,6237,6263,6335,6566,6611` |
 
 ## Build
@@ -33,7 +33,7 @@ Probe logs recorded in DCS 2.9.33.31054 with the probe missions, each at most 2,
 - `mise run test`: the workspace tests.
 - `mise run lint`: format check and clippy.
 - `mise run probe-dll`: cross-builds `target/x86_64-pc-windows-msvc/release/efm_probe.dll` with the C runtime linked statically, then runs `dll-check` on it.
-- `mise run probe-mod`: runs `probe-dll`, stages `examples/probe/mod` with the DLL in `target/probe-mod/`, and runs Lua 5.1's `luac -p` on every `.lua` file. It runs on macOS and Linux only. To fly the probe, copy `target/probe-mod/` to `<DCS user folder>\Mods\aircraft\efm-probe` [seen in DCS 2.9.33].
+- `mise run probe-mod`: runs `probe-dll`, stages `examples/probe/mod` with the DLL in `target/probe-mod/`, without `Missions/src`, and runs Lua 5.1's `luac -p` on every `.lua` file. It runs on macOS and Linux only. To fly the probe, copy `target/probe-mod/` to `<DCS user folder>\Mods\aircraft\efm-probe` [seen in DCS 2.9.33].
 
 ## License
 

@@ -51,6 +51,8 @@ luac -v 2>&1 | grep -q '^Lua 5\.1' || { echo "probe-mod: luac is not Lua 5.1" >&
 rm -rf "$out"
 mkdir -p "$out/bin"
 cp -R "$src"/. "$out"/
+# The missions' unpacked sources stay in the repository; only the .miz files ship.
+rm -rf "$out/Missions/src"
 cp target/x86_64-pc-windows-msvc/release/efm_probe.dll "$out/bin/"
 find "$out" -name '*.lua' -exec luac -p {} +
 n=$(find "$out" -name '*.lua' | wc -l | tr -d ' ')
