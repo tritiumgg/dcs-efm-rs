@@ -5,7 +5,7 @@
 
 ## Context
 
-An EFM receives each control axis from DCS through `ed_fm_set_command` as a command id and a value in -1..1. ED's header gives the ids but not which direction a positive value means. A flight model that gets a sign wrong flies with a reversed control.
+An EFM receives each control axis from DCS through `ed_fm_set_command` as a command id and a value in -1..1. The ids are DCS's axis commands, such as `iCommandPlanePitch`, which the probe mod's joystick input file binds, and probe traces show them arriving at `ed_fm_set_command`. Neither shows which direction a positive value means. A flight model that gets a sign wrong flies with a reversed control.
 
 The probe DLL logs every `ed_fm_set_command` call, so a probe run shows the ids and values DCS sends. It does not show which way the pilot moved the control. DCS applies the pilot's device, invert, and curve settings before the value reaches the EFM, so the same physical motion can give a different value on another setup. Keyboard commands reach the EFM under their own ids with value 0; DCS does not map them onto axis ids.
 

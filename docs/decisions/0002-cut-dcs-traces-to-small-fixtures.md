@@ -26,5 +26,5 @@ Commit each DCS trace as a fixture of at most 2 MB, cut from an untracked raw pr
 - The repository stays small, and each fixture can be rebuilt from its raw log with one recorded command.
 - Raw logs are kept outside the repository. A fixture cannot be extended without the raw log it came from.
 - A fixture holds a short window of each spawn. Behavior that appears only later in a flight, or only in a dropped frame, is not in the fixtures.
-- The 2 MB limit bounds bytes, not frames: a paused DCS can pile many calls into one frame, so a cut can hold fewer frames than asked for.
+- The 2 MB limit bounds bytes, not frames: a paused DCS can pile many calls into one frame, so a frame window can go over the limit. The cut then fails, and the user passes a smaller `--frames` or narrower `--ranges`.
 - A new DCS build that changes the call order or values needs new recordings in a new build folder, and the tests that read the fixtures move to it.

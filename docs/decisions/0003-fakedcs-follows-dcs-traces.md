@@ -5,10 +5,10 @@
 
 ## Context
 
-`FakeDcs` drives an EFM in tests the way DCS does: it calls the exports for a spawn and for each frame. Its first order came from ED's header and earlier notes, not from traces. Probe traces from DCS 2.9.33.31054 show that order was wrong in several ways:
+`FakeDcs` drives an EFM in tests the way DCS does: it calls the exports for a spawn and for each frame. Its first order came from ED's header and assumptions, not from traces. Probe traces from DCS 2.9.33.31054 show that order was wrong in several ways:
 
 - DCS ends the spawn frame with the first `ed_fm_simulate` (`dt` 0.006); the old fake ran no simulate in the spawn.
-- DCS sends `ed_fm_set_draw_args_v2` (size 1024) once per frame and never the v1 `ed_fm_set_draw_args`.
+- DCS sends `ed_fm_set_draw_args_v2` (size 1024) once per frame, twice in the spawn frame, and never the v1 `ed_fm_set_draw_args`.
 - DCS sends `ed_fm_set_clouds_density`, then the pair `ed_fm_wind_vector_field_update_request` and `ed_fm_wind_vector_field_done`, before the start call and in every frame.
 - DCS also calls the global force and moment exports, `ed_fm_LERX_vortex_update`, and six spawn-time commands, and never `ed_fm_set_property_string`.
 
