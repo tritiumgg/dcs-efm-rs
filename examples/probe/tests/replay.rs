@@ -108,6 +108,16 @@ fn a_replayed_log_logs_the_same_calls() {
         dcs.release();
     }
     let original = read_log(&first.join("Logs"), SPAWNS.len());
+    // The install path keeps only its part from the last `\Mods\` on, in every line.
+    assert!(!original.contains(base.0.to_str().unwrap()));
+    let paths: Vec<&str> = original
+        .lines()
+        .filter(|l| l.contains(",ed_fm_set_plugin_data_install_path,"))
+        .collect();
+    assert_eq!(paths.len(), SPAWNS.len() - 1);
+    for l in paths {
+        assert!(l.ends_with(",path=/Mods/aircraft/Probe,|"), "{l}");
+    }
     let log_file = base.0.join("original.log");
     std::fs::write(&log_file, &original).unwrap();
 

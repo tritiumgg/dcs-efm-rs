@@ -14,7 +14,9 @@
 //! - `H`: written at each `ed_fm_configure`, before that call's `C` line. `pre_init`
 //!   counts the calls made before the first `ed_fm_configure`, which are not written.
 //!   `install_path` and `cfg_path` keep only the part from the last `\Mods\` on, or
-//!   else the last path component, so no user folder name is written.
+//!   else the last path component, so no user folder name is written. The `C` lines
+//!   of `ed_fm_set_plugin_data_install_path` and `ed_fm_configure` shorten their path
+//!   the same way.
 //! - `C`: one call. `seq` counts every call since load, written or not. `t_ns` is
 //!   nanoseconds since the DLL's first call, written or not. `frame` counts `ed_fm_simulate` calls since
 //!   load; a frame's calls carry its number and its `ed_fm_simulate` ends it. `thread`

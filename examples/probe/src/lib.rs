@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use dcs_efm::{CallRecord, DcsConfig, ED_HEADER_REVISION, EXPORTS, Efm, Export};
+use dcs_efm::{Arg, CallRecord, DcsConfig, ED_HEADER_REVISION, EXPORTS, Efm, Export};
 
 use crate::format::{Header, Stamp};
 use crate::sink::{BUFFER_BYTES, Sink};
@@ -177,6 +177,17 @@ fn open_sink(install_path: Option<&str>) -> Option<&'static Sink> {
     Some(sink)
 }
 
+/// The path input of `ed_fm_set_plugin_data_install_path` and `ed_fm_configure`,
+/// shortened as in the `H` line ([`paths::redact`]), so no user folder is written.
+fn redacted_path<'a>(rec: &CallRecord<'a>) -> Option<[(&'static str, Arg<'a>); 1]> {
+    match (rec.export, rec.args) {
+        (Export::SetPluginDataInstallPath | Export::Configure, &[(name, Arg::Str(Some(p)))]) => {
+            Some([(name, Arg::Bytes(paths::redact(p.to_bytes())))])
+        }
+        _ => None,
+    }
+}
+
 /// The probe's flight model: neutral answers everywhere (zero loads, no mass change,
 /// every parameter 0, no balance).
 pub struct Probe;
@@ -247,7 +258,16 @@ impl Efm for Probe {
                 frame,
                 thread: thread_number(),
             };
-            sink.line(|w| format::write_call(w, stamp, rec));
+            match redacted_path(rec) {
+                Some(args) => {
+                    let rec = CallRecord {
+                        args: &args,
+                        ..*rec
+                    };
+                    sink.line(|w| format::write_call(w, stamp, &rec));
+                }
+                None => sink.line(|w| format::write_call(w, stamp, rec)),
+            }
         }
         if rec.panicked {
             let n = c.panics[rec.export.index()].fetch_add(1, Ordering::Relaxed) + 1;
