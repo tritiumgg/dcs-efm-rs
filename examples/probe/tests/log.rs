@@ -67,9 +67,14 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     dcs.cfg_path = c"test.cfg";
     let mut snap = DcsSnapshot::AT_REST;
     snap.world[1] = [0.1, -1e-7, 518.909973];
+    // Count from the end of configure, so the rest of the spawn frame, with its
+    // first simulate, is checked too.
+    dcs.after_configure = || COUNTING.with(|c| c.set(true));
     dcs.spawn(&install_c, StartKind::Hot, &snap, 100.0);
     // DCS 2.9.33 sends neither of these to the probe vehicle, so `FakeDcs` does not
-    // either; the probe still logs them.
+    // either; the probe still logs them [seen in DCS 2.9.33: no such call in
+    // `fixtures/dcs-2.9.33.31054/`; `ed_fm_set_draw_args_v2` and
+    // `ed_fm_set_property_numeric` instead].
     let mut draw = [EdDrawArgument { f: 0.0 }; 1106];
     // SAFETY: the strings are NUL-terminated and the array is live and 1106 long.
     unsafe {
@@ -77,7 +82,6 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
         HOST.ed_fm_set_draw_args(draw.as_mut_ptr(), draw.len());
     }
 
-    COUNTING.with(|c| c.set(true));
     for i in 0..200 {
         dcs.command(2001, i as f32 / 200.0);
         dcs.frame(&snap, 0.006);

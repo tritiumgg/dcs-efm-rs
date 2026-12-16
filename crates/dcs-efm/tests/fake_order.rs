@@ -207,3 +207,50 @@ fn a_later_frame_matches_the_traces() {
         assert_eq!(ids, want_ids, "{file}: get_param ids");
     }
 }
+
+static CLOUDS: Mutex<Vec<(f32, f32)>> = Mutex::new(Vec::new());
+
+struct CloudLog;
+
+impl Efm for CloudLog {
+    fn configure(_cfg: &DcsConfig<'_>) -> Self {
+        CloudLog
+    }
+    fn trace(rec: &CallRecord<'_>) {
+        if let [(_, Arg::F32(d)), (_, Arg::F32(p))] = rec.args
+            && rec.export == Export::SetCloudsDensity
+        {
+            CLOUDS.lock().unwrap().push((*d, *p));
+        }
+    }
+}
+
+static CLOUD_HOST: Host<CloudLog> = Host::new();
+
+/// The values of each fixture's first `ed_fm_set_clouds_density`.
+fn first_clouds(name: &str) -> (f32, f32) {
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join(name)).unwrap();
+    for l in parse(&log).unwrap() {
+        if let Line::Call(c) = l
+            && c.export == Export::SetCloudsDensity
+        {
+            let v = |n| c.arg(n).unwrap().f32().unwrap();
+            return (v("density"), v("precipation"));
+        }
+    }
+    panic!("{name}: no clouds call");
+}
+
+#[test]
+fn the_pre_start_clouds_call_sends_the_traced_values() {
+    let snap = probe_snapshot();
+    for (kind, file) in KINDS {
+        CLOUDS.lock().unwrap().clear();
+        let mut dcs = FakeDcs::new(&CLOUD_HOST);
+        dcs.spawn(c"C:\\Mods\\T", kind, &snap, 200.0);
+        dcs.release();
+        let first = CLOUDS.lock().unwrap()[0];
+        assert_eq!(first, first_clouds(file), "{file}");
+        assert_eq!(first, (-1.0, -1.0), "{file}");
+    }
+}

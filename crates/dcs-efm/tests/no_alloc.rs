@@ -68,8 +68,10 @@ static HOST: Host<Quiet> = Host::new();
 #[test]
 fn a_spawn_and_1000_frames_allocate_nothing_after_configure() {
     let mut dcs = FakeDcs::new(&HOST);
+    // Count from the end of configure, so the rest of the spawn frame, with its
+    // first simulate, is checked too.
+    dcs.after_configure = || COUNTING.with(|c| c.set(true));
     dcs.spawn(c"C:\\Mods\\T", StartKind::Hot, &DcsSnapshot::AT_REST, 50.0);
-    COUNTING.with(|c| c.set(true));
     dcs.command(2001, 0.5);
     let mut changes = 0;
     for _ in 0..1000 {
