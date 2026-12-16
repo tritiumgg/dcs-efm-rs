@@ -4,7 +4,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use dcs_efm::fake::{DcsSnapshot, FakeDcs};
-use dcs_efm::{CallRecord, DcsConfig, Efm, Export, Host, Loads, MassState, StartKind, Vec3};
+use dcs_efm::{
+    Atmosphere, CallRecord, Clouds, DcsConfig, Efm, Export, Host, Loads, MassState, StartKind, Vec3,
+};
 
 static PANIC_IN_SIMULATE: AtomicBool = AtomicBool::new(false);
 static PANIC_IN_CONFIGURE: AtomicBool = AtomicBool::new(false);
@@ -31,6 +33,12 @@ impl Efm for Fragile {
     }
     fn set_mass_state(&mut self, m: &MassState) {
         LAST.lock().unwrap().push(format!("mass {}", m.mass));
+    }
+    fn set_atmosphere(&mut self, _a: &Atmosphere) {
+        LAST.lock().unwrap().push("atmosphere".into());
+    }
+    fn set_clouds(&mut self, _c: &Clouds) {
+        LAST.lock().unwrap().push("clouds".into());
     }
     fn simulate(&mut self, _dt: f64) -> Loads {
         assert!(!PANIC_IN_SIMULATE.load(Ordering::SeqCst), "simulate");
@@ -94,8 +102,11 @@ fn a_panic_poisons_then_the_next_simulate_restarts_once() {
     assert_eq!(host.stats().restarts, 1);
     assert_eq!(CONFIGURES.load(Ordering::SeqCst) - before, 2);
     let last = LAST.lock().unwrap().clone();
-    let restart = &last[last.len() - 3..];
-    assert_eq!(restart, ["mass 1000", "start Hot", "simulate"]);
+    let restart = &last[last.len() - 5..];
+    assert_eq!(
+        restart,
+        ["mass 1000", "atmosphere", "clouds", "start Hot", "simulate"]
+    );
 
     // A second panic in the same spawn is not restarted.
     assert_eq!(host.ed_fm_get_param(8), 0.0);

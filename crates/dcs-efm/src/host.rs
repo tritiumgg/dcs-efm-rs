@@ -73,6 +73,7 @@ struct State<T> {
     world: Option<WorldState>,
     body: Option<BodyState>,
     atmosphere: Option<Atmosphere>,
+    clouds: Option<Clouds>,
     surface: Option<Surface>,
     loads: Loads,
     cg_dcs: [f64; 3],
@@ -97,6 +98,7 @@ impl<T: Efm> State<T> {
         world: None,
         body: None,
         atmosphere: None,
+        clouds: None,
         surface: None,
         loads: Loads::ZERO,
         cg_dcs: [0.0; 3],
@@ -143,6 +145,7 @@ impl<T: Efm> State<T> {
         self.world = None;
         self.body = None;
         self.atmosphere = None;
+        self.clouds = None;
         self.surface = None;
         self.cg_dcs = [0.0; 3];
     }
@@ -167,9 +170,11 @@ impl<T: Efm> State<T> {
     }
 
     /// Restarts the aircraft once per spawn after a panic: `configure` with the stored
-    /// paths, then the last surface, mass, world state, body state and atmosphere, then
-    /// the last start, in the order DCS sends them at a spawn [seen in DCS]. It does
-    /// not replay fuel, flags, properties, commands, damage or mass changes. Allocates.
+    /// paths, then the last surface, mass, world state, body state, atmosphere and
+    /// clouds, then the last start, in the order DCS sends them at a spawn [seen in DCS].
+    /// The wind-field request DCS sends with the state has no `Efm` callback (`Host`
+    /// answers "no points" itself), so there is nothing to replay for it. It does not
+    /// replay fuel, flags, properties, commands, damage or mass changes. Allocates.
     fn restart(&mut self) {
         self.restarted = true;
         self.stats.restarts += 1;
@@ -192,6 +197,9 @@ impl<T: Efm> State<T> {
         }
         if let Some(a) = self.atmosphere {
             self.call(e, |t| t.set_atmosphere(&a));
+        }
+        if let Some(c) = self.clouds {
+            self.call(e, |t| t.set_clouds(&c));
         }
         if let Some(k) = self.start {
             self.call(e, |t| t.start(k));
@@ -674,7 +682,11 @@ impl<T: Efm> Host<T> {
             density: valid(raw.density),
             precipitation: valid(raw.precipitation),
         };
-        let p = self.with(Export::SetCloudsDensity, |t| t.set_clouds(&c)).1;
+        let p = {
+            let mut s = self.lock();
+            s.clouds = Some(c);
+            s.call(Export::SetCloudsDensity, |t| t.set_clouds(&c)).1
+        };
         let args = [
             ("density", Arg::F32(raw.density)),
             ("precipation", Arg::F32(raw.precipitation)),
