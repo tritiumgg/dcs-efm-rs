@@ -1,0 +1,175 @@
+-- The probe vehicle: a placeholder helicopter drawn with a stock DCS shape. Every
+-- number here is a made-up round test value, not data of any aircraft. The field
+-- names follow ED's own aircraft definitions in the DCS install [read from ED's files;
+-- not yet loaded in DCS].
+
+-- Stock shape in DCS's shared shapes folder; no model ships with this mod.
+local SHAPE = "uh-60a" -- a stock shape name; its digits are part of the name, not a test value
+
+-- One wheel of the suspension table DCS passes to the EFM's ground model.
+local function probe_wheel(arg_post, arg_amortizer)
+	return {
+		amortizer_min_length                 = 0.0, -- test value
+		amortizer_max_length                 = 0.3, -- test value
+		amortizer_basic_length               = 0.3, -- test value
+		amortizer_spring_force_factor        = 1000000.0, -- test value
+		amortizer_spring_force_factor_rate   = 2.0, -- test value
+		amortizer_static_force               = 10000.0, -- test value
+		amortizer_reduce_length              = 0.2, -- test value
+		amortizer_direct_damper_force_factor = 10000.0, -- test value
+		amortizer_back_damper_force_factor   = 10000.0, -- test value
+		allowable_hard_contact_length        = 0.2, -- test value
+		wheel_radius                         = 0.3, -- test value
+		wheel_static_friction_factor         = 0.8, -- test value
+		wheel_side_friction_factor           = 0.5, -- test value
+		wheel_roll_friction_factor           = 0.05, -- test value
+		wheel_glide_friction_factor          = 0.5, -- test value
+		wheel_damage_force_factor            = 500.0, -- test value
+		arg_post                             = arg_post,
+		arg_amortizer                        = arg_amortizer,
+	}
+end
+
+-- The EFM table make_flyable takes: {plugin id, DLL name, ...}.
+PROBE_FM =
+{
+	"EFM Probe by tritiumgg",
+	"efm_probe",
+	center_of_mass    = {0.0, 0.0, 0.0}, -- test value, m
+	moment_of_inertia = {2000.0, 10000.0, 10000.0, 0.0}, -- test value, kg m^2: Ixx, Iyy, Izz, Ixy
+	suspension        =
+	{
+		probe_wheel(0, 1), -- test value: tail wheel, draw args 0 and 1
+		probe_wheel(5, 6), -- test value: left wheel, draw args 5 and 6
+		probe_wheel(3, 4), -- test value: right wheel, draw args 3 and 4
+	},
+}
+
+local probe =
+{
+	Name        = "efm-probe",
+	DisplayName = _("EFM Probe"),
+	Shape       = SHAPE,
+	WorldID     = WSTYPE_PLACEHOLDER,
+
+	shape_table_data =
+	{
+		{
+			file     = SHAPE,
+			username = "efm-probe",
+			index    = WSTYPE_PLACEHOLDER,
+			life     = 10, -- test value
+			vis      = 3, -- test value
+			desrt    = "uh-60a-oblomok", -- the stock wreck shape name; not a test value
+			fire     = {300, 2}, -- test value: seconds, metres
+		},
+	},
+
+	mapclasskey = "P0091000021", -- test value: the map symbol ED's helicopters use
+	attribute   = {wsType_Air, wsType_Helicopter, wsType_Battleplane, WSTYPE_PLACEHOLDER, "Transport helicopters"},
+	Categories  = {},
+
+	-- Sizes and masses.
+	length         = 10.0, -- test value, m
+	height         = 3.0, -- test value, m
+	rotor_height   = 2.5, -- test value, m
+	rotor_diameter = 10.0, -- test value, m
+	blades_number  = 4, -- test value
+	blade_area     = 1.0, -- test value, m^2
+	blade_chord    = 0.3, -- test value, m
+	rotor_RPM      = 400, -- test value, rpm
+	rotor_MOI      = 1000, -- test value, kg m^2
+	rotor_pos      = {0.0, 2.0, 0.0}, -- test value, m
+	engines_count  = 1, -- test value
+	thrust_correction = 1.0, -- test value
+	fuselage_area  = 2.0, -- test value, m^2
+	centering      = 0.0, -- test value
+	tail_pos       = {-6.0, 1.0, 0.0}, -- test value, m
+	tail_fin_area  = 1.0, -- test value, m^2
+	tail_stab_area = 1.0, -- test value, m^2
+	M_empty        = 1000, -- test value, kg
+	M_nominal      = 1200, -- test value, kg
+	M_max          = 1500, -- test value, kg
+	M_fuel_max     = 200, -- test value, kg
+	V_max          = 200, -- test value, km/h
+	V_max_cruise   = 150, -- test value, km/h
+	Vy_max         = 10, -- test value, m/s
+	Vy_land_max    = 10, -- test value, m/s
+	Ny_max         = 3, -- test value
+	H_max          = 4000, -- test value, m
+	H_stat_max     = 3000, -- test value, m
+	H_stat_max_L   = 3000, -- test value, m
+	H_din_one_eng  = 4000, -- test value, m
+	H_din_two_eng  = 4000, -- test value, m
+	range          = 400, -- test value, km
+	flight_time_typical = 100, -- test value, min
+	flight_time_maximum = 150, -- test value, min
+	main_gear_pos  = {1.0, -1.0, 1.0}, -- test value, m
+	nose_gear_pos  = {-7.0, -1.0, 0.0}, -- test value, m (tail wheel)
+	lead_stock_main    = 0.0, -- test value
+	lead_stock_support = 0.0, -- test value
+	scheme         = 0, -- test value
+	fire_rate      = 600, -- test value
+	RCS            = 3, -- test value
+	IR_emission_coeff = 0.2, -- test value
+	crew_size      = 1, -- test value
+
+	engines_nozzles =
+	{
+		{
+			pos           = {-1.0, 1.5, 0.0}, -- test value, m
+			orientation   = {0.0, 0.0, 0.0}, -- test value
+			diameter      = 1.0, -- test value, m
+			engine_number = 1, -- test value
+		},
+	},
+
+	crew_members =
+	{
+		{
+			ejection_seat_name = 0, -- test value
+			drop_canopy_name   = 0, -- test value
+			pos                = {2.0, 0.5, 0.5}, -- test value, m
+			can_be_playable    = true,
+			role               = "pilot",
+			role_display_name  = _("Pilot"),
+		},
+	},
+
+	engine_data =
+	{
+		power_take_off = 500, -- test value, kW
+		power_max      = 500, -- test value, kW
+		power_WEP      = 500, -- test value, kW
+		power_TH_k     =
+		{
+			{0, 0, 500}, -- test value
+			{0, 0, 500}, -- test value
+			{0, 0, 500}, -- test value
+			{0, 0, 500}, -- test value
+		},
+		SFC_k          = {0, 0, 0.5}, -- test value
+		power_RPM_k    = {0, 0, 1}, -- test value
+		power_RPM_min  = 10, -- test value
+	},
+
+	HumanRadio =
+	{
+		frequency    = 124.0, -- test value, MHz
+		editable     = true,
+		minFrequency = 100.0, -- test value, MHz
+		maxFrequency = 400.0, -- test value, MHz
+		modulation   = MODULATION_AM,
+	},
+
+	CanopyGeometry = makeHelicopterCanopyGeometry(LOOK_AVERAGE, LOOK_AVERAGE, LOOK_AVERAGE),
+	Guns           = {},
+	Pylons         = {},
+	Tasks          = {aircraft_task(Transport)},
+	DefaultTask    = aircraft_task(Transport),
+	Damage         = {},
+
+	input_profile_entry = "efm-probe",
+}
+
+add_aircraft(probe)

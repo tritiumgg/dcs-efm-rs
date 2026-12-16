@@ -1,0 +1,40 @@
+-- The probe mod: a placeholder helicopter that loads efm_probe.dll as its EFM, so
+-- DCS's calls to an EFM can be recorded. It is not an aircraft: its values are made-up
+-- test values.
+--
+-- The format follows ED's own entry.lua files in the DCS install [read from ED's files;
+-- not yet loaded in DCS].
+
+local self_ID = "EFM Probe by tritiumgg"
+
+declare_plugin(self_ID,
+{
+	installed     = true,
+	dirName       = current_mod_path,
+	displayName   = _("EFM Probe"),
+	shortName     = "EFM Probe",
+	fileMenuName  = _("EFM Probe"),
+	developerName = "tritiumgg",
+	version       = "0.1.0",
+	state         = "installed",
+	info          = _("A placeholder helicopter that logs every call DCS makes to its EFM. Test values only; not an aircraft."),
+
+	-- Loads bin/efm_probe.dll.
+	binaries =
+	{
+		"efm_probe",
+	},
+
+	InputProfiles =
+	{
+		["efm-probe"] = current_mod_path .. "/Input/efm-probe",
+	},
+})
+
+dofile(current_mod_path .. "/probe_vehicle.lua")
+
+-- make_flyable(type name, cockpit scripts folder, {plugin id, EFM DLL name, ...},
+-- radio menu): the third argument names efm_probe as the vehicle's EFM.
+make_flyable("efm-probe", current_mod_path .. "/Cockpit/Scripts/", PROBE_FM, current_mod_path .. "/comm.lua")
+
+plugin_done()

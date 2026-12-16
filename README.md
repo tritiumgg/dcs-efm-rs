@@ -8,6 +8,7 @@ It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex dig
 |---|---|
 | `crates/dcs-efm` | The binding: ED's API declared by hand, the `Efm` trait, typed values in aerospace axes, `export_efm!`, the panic barrier, and `FakeDcs` (feature `test-support`) |
 | `examples/probe` | `efm_probe.dll`: answers every call neutrally and logs it in DCS's raw values (format in `examples/probe/src/format.rs`) |
+| `examples/probe/mod` | The probe mod: a placeholder helicopter on a stock DCS shape that loads `efm_probe.dll` as its EFM. Its numbers are made-up test values |
 | `tools/dll-check` | Checks a built DLL's export table against the header revision, and that it imports no dynamic C runtime or socket library |
 
 ## Build
@@ -17,6 +18,7 @@ It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex dig
 - `mise run test`: the workspace tests.
 - `mise run lint`: format check and clippy.
 - `mise run probe-dll`: cross-builds `target/x86_64-pc-windows-msvc/release/efm_probe.dll` with the C runtime linked statically, then runs `dll-check` on it.
+- `mise run probe-mod`: runs `probe-dll`, stages `examples/probe/mod` with the DLL in `target/probe-mod/`, and runs Lua 5.1's `luac -p` on every `.lua` file. Copy `target/probe-mod/` to `<DCS user folder>\Mods\aircraft\efm-probe` to fly it.
 
 ## License
 

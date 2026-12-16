@@ -13,6 +13,8 @@ CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
 # Cross-builds the Windows DLL on macOS and Linux. On its first run it fetches
 # the MSVC CRT and Windows SDK, which needs Microsoft's license accepted.
 "cargo:cargo-xwin" = { version = "0.24.2", os = ["linux", "macos"] }
+# DCS runs Lua 5.1; probe-mod checks the mod's Lua with this luac.
+lua = "5.1.5"
 
 [tasks.test]
 description = "Run the workspace tests on the host"
@@ -35,3 +37,25 @@ run_windows = [
   "cargo build --release -p efm-probe --target x86_64-pc-windows-msvc",
   "cargo run -q -p dll-check -- target/x86_64-pc-windows-msvc/release/efm_probe.dll",
 ]
+
+[tasks.probe-mod]
+description = "Stage the probe mod with the probe DLL in target/probe-mod and syntax-check its Lua"
+depends = ["probe-dll"]
+# PROBE_MOD_SRC overrides the mod folder, so a broken copy can be checked.
+run = '''
+set -eu
+src="${PROBE_MOD_SRC:-examples/probe/mod}"
+out=target/probe-mod
+luac -v 2>&1 | grep -q '^Lua 5\.1' || { echo "probe-mod: luac is not Lua 5.1" >&2; exit 1; }
+rm -rf "$out"
+mkdir -p "$out/bin"
+cp -R "$src"/. "$out"/
+cp target/x86_64-pc-windows-msvc/release/efm_probe.dll "$out/bin/"
+n=0
+for f in $(find "$out" -name '*.lua' | sort); do
+  luac -p "$f"
+  n=$((n + 1))
+done
+[ "$n" -gt 0 ] || { echo "probe-mod: no Lua files in $src" >&2; exit 1; }
+echo "probe-mod: $n Lua files pass luac -p; staged in $out"
+'''
