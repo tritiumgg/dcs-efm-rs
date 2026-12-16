@@ -376,3 +376,26 @@ fn a_link_in_logs_to_with_a_log_name_stops_the_uninstall_with_nothing_deleted() 
     assert_eq!(snapshot(&sg), before);
     assert_eq!(fs::read(log_path(&sg, 1)).unwrap(), b"only copy");
 }
+
+#[test]
+fn a_part_file_left_in_logs_to_stops_the_uninstall_and_is_kept() {
+    let t = Temp::new("part");
+    let (src, sg) = (staged(&t), saved(&t));
+    install(&sg, &src).unwrap();
+    write(&log_path(&sg, 1), b"log");
+    let logs = Temp::new("part-logs");
+    // Not made by this run, so it stays.
+    write(&logs.0.join("efm-probe-1.log.part"), b"someone's file");
+    let before = snapshot(&sg);
+    let e = uninstall(&sg, Some(&logs.0)).unwrap_err();
+    assert!(
+        e.message
+            .contains("efm-probe-1.log.part exists; move it away first"),
+        "{e}"
+    );
+    assert_eq!(snapshot(&sg), before);
+    assert_eq!(
+        fs::read(logs.0.join("efm-probe-1.log.part")).unwrap(),
+        b"someone's file"
+    );
+}

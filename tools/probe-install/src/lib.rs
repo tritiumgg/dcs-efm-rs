@@ -18,11 +18,13 @@
 //! with the log byte for byte, and deletes the log only then. On Windows it first
 //! opens each log with a share mode that lets no other program read or write it, and
 //! holds that handle through the copy, the comparison and the delete; if another
-//! program has the log open, the open fails and uninstall reports it. If a log
-//! cannot be opened, copied, compared or deleted, it stops before it removes any mod
-//! file. It then removes only the files the manifest lists, the manifest, and each
-//! folder the manifest lists once it is empty. Whether DCS keeps its log open in a
-//! way that this open detects is \[unverified\].
+//! program has the log open, the open fails and uninstall reports it. The probe DLL
+//! writes its log through a handle it opens for append with the default share modes
+//! and keeps open while it is loaded, so this open fails while the DLL holds the log.
+//! When DCS unloads the DLL, and so releases the log, is \[unverified\]. If a log
+//! cannot be opened, copied, compared or deleted, uninstall stops before it removes
+//! any mod file. It then removes only the files the manifest lists, the manifest, and
+//! each folder the manifest lists once it is empty.
 
 #![deny(unsafe_code)]
 
@@ -187,14 +189,14 @@ struct Copy {
     to: String,
 }
 
-/// What [`walk`] found under a folder.
+/// Files found under a folder, and what could not be listed. [`walk`] gives paths
+/// relative to the folder it walks; [`extra_files`] gives them relative to `<saved>`.
 #[derive(Default)]
 struct Walk {
-    /// The regular files, as `/`-separated paths relative to the folder, sorted.
+    /// Regular files, as `/`-separated paths, sorted.
     files: Vec<String>,
     /// What it could not list or skipped, such as a symbolic link or a name that is
-    /// not plain UTF-8: a path relative to the folder (empty for the folder itself)
-    /// and the reason.
+    /// not plain UTF-8: a path (empty for the walked folder itself) and the reason.
     problems: Vec<(String, String)>,
 }
 
@@ -505,7 +507,7 @@ fn open_log(from: &Path) -> Result<fs::File, String> {
         .open(from)
         .map_err(|e| {
             if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
-                format!("another program has it open (DCS may still be running): {e}")
+                format!("another program has it open, such as the probe DLL in a running DCS: {e}")
             } else {
                 format!("cannot open it: {e}")
             }
@@ -541,14 +543,20 @@ fn move_log(from: &Path, dest: &Path) -> Result<(), String> {
         let mut part = dest.as_os_str().to_owned();
         part.push(".part");
         let part = PathBuf::from(part);
-        let copied = (|| -> io::Result<()> {
-            let mut out = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&part)?;
-            io::copy(&mut log, &mut out)?;
-            out.sync_all()
-        })();
+        let mut out = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(format!("{} exists; move it away first", part.display()));
+            }
+            Err(e) => return Err(format!("cannot create {}: {e}", part.display())),
+        };
+        // From here this run created `part`, so it removes it on failure.
+        let copied = io::copy(&mut log, &mut out).and_then(|_| out.sync_all());
+        drop(out);
         if let Err(e) = copied {
             let _ = fs::remove_file(&part);
             return Err(format!("cannot copy it to {}: {e}", part.display()));
@@ -655,7 +663,10 @@ pub fn uninstall(saved: &Path, logs_to: Option<&Path>) -> Result<Vec<String>, Er
             }
         }
     }
-    let (extra, problems) = extra_files(saved, &listed);
+    let Walk {
+        files: extra,
+        problems,
+    } = extra_files(saved, &listed);
     for f in extra {
         done.push(format!("left {f}: not installed by probe-install"));
     }
@@ -685,10 +696,9 @@ pub fn uninstall(saved: &Path, logs_to: Option<&Path>) -> Result<Vec<String>, Er
 }
 
 /// Files in the probe folders that are neither listed nor the manifest, and what
-/// the walk of those folders could not list or skipped (path and reason). Paths are
+/// the walk of those folders could not list or skipped, as a [`Walk`] with paths
 /// relative to `<saved>`.
-#[allow(clippy::type_complexity)]
-fn extra_files(saved: &Path, listed: &BTreeSet<&str>) -> (Vec<String>, Vec<(String, String)>) {
+fn extra_files(saved: &Path, listed: &BTreeSet<&str>) -> Walk {
     let (mut extra, mut problems) = (Vec::new(), Vec::new());
     for dir in [MOD_DIR, MISSIONS_DIR] {
         let p = at(saved, dir);
@@ -716,7 +726,10 @@ fn extra_files(saved: &Path, listed: &BTreeSet<&str>) -> (Vec<String>, Vec<(Stri
             problems.push((f, why));
         }
     }
-    (extra, problems)
+    Walk {
+        files: extra,
+        problems,
+    }
 }
 
 /// Describes what is installed: the manifest's files and whether each exists, other
@@ -746,7 +759,10 @@ pub fn status(saved: &Path) -> Result<Vec<String>, Error> {
             }
         }
     }
-    let (extra, problems) = extra_files(saved, &listed);
+    let Walk {
+        files: extra,
+        problems,
+    } = extra_files(saved, &listed);
     out.push(format!("other files in the probe folders: {}", extra.len()));
     out.extend(extra.iter().map(|f| format!("  {f}")));
     if !problems.is_empty() {
