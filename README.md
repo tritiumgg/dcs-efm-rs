@@ -10,6 +10,7 @@ It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex dig
 | `examples/probe` | `efm_probe.dll`: answers every call neutrally and logs it in DCS's raw values (format in `examples/probe/src/format.rs`) |
 | `examples/probe/mod` | The probe mod: a placeholder helicopter on a stock DCS shape that loads `efm_probe.dll` as its EFM. Its numbers are made-up test values |
 | `tools/dll-check` | Checks a built DLL's export table against the header revision, and that it imports no dynamic C runtime or socket library |
+| `tools/trace-cut` | Cuts a probe log to a fixture that still replays: `cargo run -p trace-cut -- [--frames <n>] [--max-bytes <n>] <log> <out>`. It keeps every line but calls, every call the probe always logs, the first `--frames` frames (default 300) after each `ed_fm_configure`, and each frame with an `ed_fm_set_command`. It fails if the result is over `--max-bytes` (default 2,000,000) and drops a last line that has no line end |
 
 ## Build
 

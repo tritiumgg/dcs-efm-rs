@@ -212,5 +212,24 @@ fn a_cut_over_the_byte_limit_fails_with_its_size() {
 #[test]
 fn a_line_that_does_not_parse_fails_with_its_number() {
     let e = cut("K,1,0,\nC,1,2\n", Options::default()).unwrap_err();
-    assert!(matches!(e, Error::Parse { line: 2, .. }), "{e:?}");
+    assert!(matches!(e, Error::Parse(ref p) if p.line == 2), "{e:?}");
+    assert!(e.to_string().starts_with("line 2: "), "{e}");
+}
+
+#[test]
+fn a_last_line_without_a_line_end_is_dropped_and_reported() {
+    let whole = "K,1,0,\nX,2,0,dropped=1\n";
+    // Cut mid-value: it would not parse, and must not fail the cut.
+    let c = cut(&format!("{whole}C,3,4,0,1,ed_fm_simu"), Options::default()).unwrap();
+    assert_eq!(c.text, whole);
+    assert_eq!((c.partial_line, c.lines_in, c.lines_out), (Some(3), 3, 2));
+    // Cut where it still parses, with a wrong value: dropped all the same.
+    let c = cut(&format!("{whole}X,3,0,dropped=1"), Options::default()).unwrap();
+    assert_eq!((c.text.as_str(), c.partial_line), (whole, Some(3)));
+    // A log that ends with a line end loses nothing.
+    let c = cut(whole, Options::default()).unwrap();
+    assert_eq!((c.text.as_str(), c.partial_line), (whole, None));
+    // A first line with no line end is the whole log, and partial.
+    let c = cut("K,1,0,", Options::default()).unwrap();
+    assert_eq!((c.text.as_str(), c.partial_line), ("", Some(1)));
 }

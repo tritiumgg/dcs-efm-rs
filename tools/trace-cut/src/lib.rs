@@ -11,6 +11,10 @@
 //!
 //! It drops every other `C` line. A frame is the `C` lines that carry one frame
 //! number; its `ed_fm_simulate` ends it.
+//!
+//! The probe ends every line with `\n`. A last line without one is a partial write,
+//! for example when DCS was killed; the cut drops it, whether it parses or not, and
+//! reports it in [`Cut::partial_line`].
 
 #![deny(unsafe_code)]
 
@@ -18,7 +22,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use dcs_efm::Export;
-use dcs_efm::replay::{Line, parse_line};
+use dcs_efm::replay::{self, Line};
 
 /// Default for [`Options::frames`].
 pub const DEFAULT_FRAMES: u64 = 300;
@@ -48,12 +52,7 @@ impl Default for Options {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// A line does not parse as probe log format 1.
-    Parse {
-        /// 1-based line number.
-        line: usize,
-        /// What is wrong.
-        message: String,
-    },
+    Parse(replay::Error),
     /// The result is larger than [`Options::max_bytes`].
     TooLarge {
         /// The result's size.
@@ -71,7 +70,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Parse { line, message } => write!(f, "line {line}: {message}"),
+            Error::Parse(e) => e.fmt(f),
             Error::TooLarge {
                 bytes,
                 max_bytes,
@@ -101,23 +100,17 @@ pub struct Cut {
     /// Frames kept because they hold an `ed_fm_set_command`, outside the configure
     /// windows.
     pub command_frames: usize,
+    /// The 1-based number of a last line dropped because it has no `\n`.
+    pub partial_line: Option<usize>,
 }
 
 /// Cuts `log` as the crate documentation says. Fails if a line does not parse or the
 /// result is larger than `opts.max_bytes`.
 pub fn cut(log: &str, opts: Options) -> Result<Cut, Error> {
-    let parsed: Vec<(&str, Line)> = log
-        .lines()
-        .enumerate()
-        .map(|(i, l)| {
-            parse_line(l)
-                .map(|p| (l, p))
-                .map_err(|message| Error::Parse {
-                    line: i + 1,
-                    message,
-                })
-        })
-        .collect::<Result<_, _>>()?;
+    let whole = log.rfind('\n').map_or("", |i| &log[..=i]);
+    let partial_line = (whole.len() < log.len()).then(|| whole.lines().count() + 1);
+    let lines = replay::parse(whole).map_err(Error::Parse)?;
+    let parsed: Vec<(&str, Line)> = whole.lines().zip(lines).collect();
 
     let mut windows = Vec::new();
     let mut commands = BTreeSet::new();
@@ -162,8 +155,9 @@ pub fn cut(log: &str, opts: Options) -> Result<Cut, Error> {
     }
     Ok(Cut {
         text,
-        lines_in: parsed.len(),
+        lines_in: parsed.len() + usize::from(partial_line.is_some()),
         lines_out,
         command_frames,
+        partial_line,
     })
 }

@@ -61,6 +61,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(n) = c.partial_line {
+        eprintln!("trace-cut: {log}: line {n} has no line end; dropped it as a partial write");
+    }
     if let Err(e) = std::fs::write(out, &c.text) {
         eprintln!("trace-cut: {out}: {e}");
         return ExitCode::FAILURE;
