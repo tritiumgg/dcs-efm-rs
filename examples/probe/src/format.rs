@@ -1,10 +1,11 @@
-//! The probe log format, version 1.
+//! The probe log format, version 2.
 //!
 //! One record per line, fields separated by `,`, lines ended by `\n`:
 //!
 //! ```text
-//! H,format=1,probe=<ver>,dcs_efm=<ver>,ed_header=<rev>,install_path=<p>,cfg_path=<p>,pre_init=<n>
-//! C,<seq>,<t_ns>,<frame>,<thread>,<export>,<name>=<value>,...,|,<name>=<value>,...
+//! H,format=2,probe=<ver>,dcs_efm=<ver>,ed_header=<rev>,install_path=<p>,cfg_path=<p>,pre_init=<n>
+//! E,<schema>,<export>,<input name>,...,|,<output name>,...
+//! C,<seq>,<t_ns>,<frame>,<thread>,<schema>,<value>,...
 //! K,<t_ns>,<frame>,<export>=<count>;<export>=<count>;...
 //! X,<t_ns>,<frame>,dropped=<n>
 //! P,<t_ns>,<frame>,<export>,panics=<n>
@@ -17,18 +18,28 @@
 //!   else the last path component, so no user folder name is written. The `C` lines
 //!   of `ed_fm_set_plugin_data_install_path` and `ed_fm_configure` shorten their path
 //!   the same way.
+//! - `E`: a schema: an export, without its `ed_fm_` prefix, and the names of its
+//!   inputs, then `|`, then the names of its outputs, in the order and with the names
+//!   of ED's header (the binding's `CallRecord`); the result is the output `ret`.
+//!   `schema` numbers schemas from 1 in order of first use. An export has one schema
+//!   per set of names; a null pointer input can change them (`info=~` in place of the
+//!   fields it points to). A schema's `E` line comes before its first `C` line, and
+//!   no number is defined twice in one log.
 //! - `C`: one call. `seq` counts every call since load, written or not. `t_ns` is
-//!   nanoseconds since the DLL's first call, written or not. `frame` counts `ed_fm_simulate` calls since
-//!   load; a frame's calls carry its number and its `ed_fm_simulate` ends it. `thread`
-//!   numbers threads from 1 in order of their first call. Inputs come before the
-//!   `|` field, outputs after it, in the order and with the names of ED's header (the
-//!   binding's `CallRecord`); the result is the output `ret`.
+//!   nanoseconds since the DLL's first call, written or not. `frame` counts
+//!   `ed_fm_simulate` calls since load; a frame's calls carry its number and its
+//!   `ed_fm_simulate` ends it. `thread` numbers threads from 1 in order of their first
+//!   call. The values follow, inputs then outputs, one per name of the schema.
 //! - `K`: calls per export since load, every 10 s and after `ed_fm_release`. Exports
 //!   not yet called are left out.
-//! - `X`: lines dropped because the buffer was full since the last `X` line.
+//! - `X`: lines dropped because the buffer was full since the last `X` line. A new
+//!   schema's `E` line and the `C` line after it are dropped together and count as one.
 //! - `P`: a panic the binding caught in that export; `panics` counts them since load.
 //! - `S`: sampled calls not written in the frame that this frame's `ed_fm_simulate`
 //!   ends, because the frame passed the probe's per-frame cap.
+//!
+//! Every line stands alone apart from a `C` line's schema, so a log keeps parsing
+//! with any of its `C` lines removed, as long as every `E` line stays.
 //!
 //! Values:
 //!
@@ -42,13 +53,18 @@
 //! | non-null pointer, contents not logged | `*` |
 //!
 //! Draw-argument arrays are logged as pointer and size only.
+//!
+//! Format 1 wrote each `C` line with the export's full name and `name=value` fields
+//! (`C,<seq>,<t_ns>,<frame>,<thread>,<export>,<name>=<value>,...,|,<name>=<value>,...`)
+//! and had no `E` line. [`write_call`] writes it, only until the committed fixtures
+//! are in format 2.
 
 use core::fmt::{self, Write};
 
-use dcs_efm::{Arg, CallRecord};
+use dcs_efm::{Arg, CallRecord, EXPORTS};
 
 /// Format version written in the `H` line.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// Writes text with the escapes above.
 pub fn write_text(w: &mut (impl Write + ?Sized), bytes: &[u8]) -> fmt::Result {
@@ -97,7 +113,8 @@ pub struct Stamp {
     pub thread: u32,
 }
 
-/// Writes a `C` line.
+/// Writes a format-1 `C` line. Kept only until the committed fixtures are in
+/// format 2; the probe writes format 2 with [`Schemas::write_call`].
 pub fn write_call(w: &mut (impl Write + ?Sized), s: Stamp, rec: &CallRecord<'_>) -> fmt::Result {
     write!(
         w,
@@ -115,6 +132,132 @@ pub fn write_call(w: &mut (impl Write + ?Sized), s: Stamp, rec: &CallRecord<'_>)
     w.write_str(",|")?;
     for (name, a) in rec.out {
         write!(w, ",{name}=")?;
+        write_arg(w, a)?;
+    }
+    w.write_char('\n')
+}
+
+/// Most schemas [`Schemas`] holds for one export.
+pub const MAX_SCHEMAS_PER_EXPORT: usize = 4;
+/// Most input and output names [`Schemas`] holds for one schema.
+pub const MAX_NAMES: usize = 32;
+
+#[derive(Clone, Copy)]
+struct Slot {
+    /// Schema number; 0 for a free slot.
+    number: u32,
+    inputs: usize,
+    names: [&'static str; MAX_NAMES],
+    len: usize,
+}
+
+const FREE: Slot = Slot {
+    number: 0,
+    inputs: 0,
+    names: [""; MAX_NAMES],
+    len: 0,
+};
+
+impl Slot {
+    fn matches(&self, rec: &CallRecord<'_>) -> bool {
+        self.inputs == rec.args.len()
+            && self.len == rec.args.len() + rec.out.len()
+            && rec
+                .args
+                .iter()
+                .chain(rec.out)
+                .zip(&self.names)
+                .all(|((n, _), m)| n == m)
+    }
+}
+
+/// The schemas a format-2 log has defined, so each `E` line is written once.
+///
+/// Fixed size, so writing never allocates. A call whose schema does not fit
+/// ([`MAX_SCHEMAS_PER_EXPORT`], [`MAX_NAMES`]) is not written: [`Schemas::write_call`]
+/// returns an error.
+pub struct Schemas {
+    slots: [[Slot; MAX_SCHEMAS_PER_EXPORT]; EXPORTS.len()],
+    next: u32,
+}
+
+impl Default for Schemas {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Schemas {
+    /// No schema defined yet: for a new log.
+    pub const fn new() -> Self {
+        Self {
+            slots: [[FREE; MAX_SCHEMAS_PER_EXPORT]; EXPORTS.len()],
+            next: 1,
+        }
+    }
+
+    /// Writes the call's `E` line if its schema is new, then its `C` line. The schema
+    /// counts as defined only if both writes succeed, so a caller that drops a failed
+    /// write whole (the probe's sink) never leaves a `C` line without its `E` line.
+    pub fn write_call(
+        &mut self,
+        w: &mut (impl Write + ?Sized),
+        s: Stamp,
+        rec: &CallRecord<'_>,
+    ) -> fmt::Result {
+        let slots = &mut self.slots[rec.export.index()];
+        let number = match slots.iter().find(|x| x.number != 0 && x.matches(rec)) {
+            Some(x) => x.number,
+            None => {
+                let len = rec.args.len() + rec.out.len();
+                let free = slots.iter().position(|x| x.number == 0);
+                let (Some(i), true) = (free, len <= MAX_NAMES) else {
+                    return Err(fmt::Error);
+                };
+                let short = rec.export.name();
+                let short = short.strip_prefix("ed_fm_").unwrap_or(short);
+                write!(w, "E,{},{short}", self.next)?;
+                for (name, _) in rec.args {
+                    write!(w, ",{name}")?;
+                }
+                w.write_str(",|")?;
+                for (name, _) in rec.out {
+                    write!(w, ",{name}")?;
+                }
+                w.write_char('\n')?;
+                write_values(w, s, self.next, rec)?;
+                let mut slot = Slot {
+                    number: self.next,
+                    inputs: rec.args.len(),
+                    len,
+                    ..FREE
+                };
+                for (n, (name, _)) in slot.names.iter_mut().zip(rec.args.iter().chain(rec.out)) {
+                    *n = name;
+                }
+                slots[i] = slot;
+                self.next += 1;
+                return Ok(());
+            }
+        };
+        write_values(w, s, number, rec)
+    }
+}
+
+/// Writes a format-2 `C` line.
+fn write_values(
+    w: &mut (impl Write + ?Sized),
+    s: Stamp,
+    schema: u32,
+    rec: &CallRecord<'_>,
+) -> fmt::Result {
+    write!(
+        w,
+        "C,{},{},{},{},{schema}",
+        s.seq, s.t_ns, s.frame, s.thread
+    )?;
+    for (_, a) in rec.args.iter().chain(rec.out) {
+        w.write_char(',')?;
         write_arg(w, a)?;
     }
     w.write_char('\n')
@@ -243,6 +386,81 @@ mod tests {
     }
 
     #[test]
+    fn format_2_writes_each_schema_once_before_its_first_call() {
+        let st = Stamp {
+            seq: 5,
+            t_ns: 1000,
+            frame: 2,
+            thread: 1,
+        };
+        let param = CallRecord {
+            export: Export::GetParam,
+            args: &[("param_enum", Arg::U32(8))],
+            out: &[("ret", Arg::F64(0.0))],
+            panicked: false,
+        };
+        let post = CallRecord {
+            export: Export::SuspensionFeedback,
+            args: &[("idx", Arg::I32(1)), ("info", Arg::Null)],
+            out: &[],
+            panicked: false,
+        };
+        let post_info = CallRecord {
+            export: Export::SuspensionFeedback,
+            args: &[("idx", Arg::I32(1)), ("integrity_factor", Arg::F64(1.0))],
+            out: &[],
+            panicked: false,
+        };
+        let mut sc = Schemas::new();
+        let mut out = String::new();
+        for rec in [&param, &param, &post, &post_info, &post] {
+            sc.write_call(&mut out, st, rec).unwrap();
+        }
+        assert_eq!(
+            out,
+            "E,1,get_param,param_enum,|,ret\n\
+             C,5,1000,2,1,1,8,0.0\n\
+             C,5,1000,2,1,1,8,0.0\n\
+             E,2,suspension_feedback,idx,info,|\n\
+             C,5,1000,2,1,2,1,~\n\
+             E,3,suspension_feedback,idx,integrity_factor,|\n\
+             C,5,1000,2,1,3,1,1.0\n\
+             C,5,1000,2,1,2,1,~\n"
+        );
+    }
+
+    #[test]
+    fn format_2_defines_a_schema_only_when_its_lines_are_written() {
+        let st = Stamp {
+            seq: 1,
+            t_ns: 0,
+            frame: 0,
+            thread: 1,
+        };
+        let rec = CallRecord {
+            export: Export::Simulate,
+            args: &[("dt", Arg::F64(0.006))],
+            out: &[],
+            panicked: false,
+        };
+        struct Full;
+        impl Write for Full {
+            fn write_str(&mut self, _: &str) -> fmt::Result {
+                Err(fmt::Error)
+            }
+        }
+        let mut sc = Schemas::new();
+        assert!(sc.write_call(&mut Full, st, &rec).is_err());
+        let mut out = String::new();
+        sc.write_call(&mut out, st, &rec).unwrap();
+        assert_eq!(out, "E,1,simulate,dt,|\nC,1,0,0,1,1,0.006\n");
+        // A schema that does not fit is an error, and nothing is defined.
+        let many = [("x", Arg::F64(0.0)); MAX_NAMES + 1];
+        let big = CallRecord { args: &many, ..rec };
+        assert!(sc.write_call(&mut String::new(), st, &big).is_err());
+    }
+
+    #[test]
     fn header_line() {
         let h = Header {
             probe: "0.1.0",
@@ -254,7 +472,7 @@ mod tests {
         };
         assert_eq!(
             s(|w| write_header(w, &h)),
-            "H,format=1,probe=0.1.0,dcs_efm=0.1.0,ed_header=r,\
+            "H,format=2,probe=0.1.0,dcs_efm=0.1.0,ed_header=r,\
              install_path=C:\\Saved Games\\DCS\\Mods\\aircraft\\P,cfg_path=~,pre_init=1\n"
         );
     }

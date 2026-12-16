@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use dcs_efm::abi::EdDrawArgument;
 use dcs_efm::fake::{DcsSnapshot, FakeDcs};
-use dcs_efm::{Host, StartKind};
+use dcs_efm::replay::{self, Call, Line, Value};
+use dcs_efm::{Export, Host, StartKind};
 use efm_probe::Probe;
 
 struct Counting;
@@ -113,7 +114,7 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
 
     let lines: Vec<&str> = text.lines().collect();
     let h = lines[0];
-    assert!(h.starts_with("H,format=1,"), "{h}");
+    assert!(h.starts_with("H,format=2,"), "{h}");
     // The get_param and the install path call came before the first configure.
     assert_eq!(field(h, "pre_init"), Some("2"));
     assert_eq!(field(h, "cfg_path"), Some("test.cfg"));
@@ -121,65 +122,67 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     // Only the part from the last \Mods\ on; the temp folder is not written.
     assert_eq!(field(h, "install_path"), Some("/Mods/aircraft/Probe"));
     assert!(!text.contains(root.to_str().unwrap()));
-    assert!(lines[1].starts_with("C,3,"), "{}", lines[1]);
-    assert!(lines[1].contains(",ed_fm_configure,cfg_path=test.cfg,|"));
 
-    let calls: Vec<&str> = lines
+    let parsed = replay::parse(&text).unwrap();
+    let calls: Vec<&Call> = parsed
         .iter()
-        .copied()
-        .filter(|l| l.starts_with("C,"))
+        .filter_map(|l| match l {
+            Line::Call(c) => Some(c),
+            _ => None,
+        })
         .collect();
-    let simulates = calls
+    // Each schema is written once, before its first call.
+    let schemas = parsed
         .iter()
-        .filter(|l| l.contains(",ed_fm_simulate,"))
+        .filter(|l| matches!(l, Line::Schema(_)))
         .count();
+    assert_eq!(
+        schemas,
+        lines.iter().filter(|l| l.starts_with("E,")).count()
+    );
+    assert!(schemas < 50, "{schemas} schemas");
+    let first = calls[0];
+    assert_eq!((first.seq, first.export), (3, Export::Configure));
+    assert_eq!(
+        first.arg("cfg_path"),
+        Some(&Value::Text(b"test.cfg".to_vec()))
+    );
+    let of = |e: Export| calls.iter().copied().filter(move |c| c.export == e);
     // 200 frames, the spawn frame and the frame that ends the pause.
-    assert_eq!(simulates, 202);
+    assert_eq!(of(Export::Simulate).count(), 202);
     // The pause frame wrote the cap, then one S line for the rest.
     let s = lines.iter().find(|l| l.starts_with("S,")).unwrap();
     let skipped: u64 = field(s, "skipped").unwrap().parse().unwrap();
     assert_eq!(skipped, pause - efm_probe::MAX_SAMPLED_PER_FRAME);
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|l| l.contains(",ed_fm_set_command,"))
-            .count(),
-        200 + 6
-    );
+    assert_eq!(of(Export::SetCommand).count(), 200 + 6);
     // seq counts every call with no gap up to the pause.
-    for (i, l) in calls.iter().take(1_000).enumerate() {
-        assert_eq!(l.split(',').nth(1).unwrap(), (i + 3).to_string(), "{l}");
+    for (i, c) in calls.iter().take(1_000).enumerate() {
+        assert_eq!(c.seq, i as u64 + 3, "{c:?}");
     }
 
     // DCS's raw values come back bit for bit.
-    let state = calls
-        .iter()
-        .find(|l| l.contains(",ed_fm_set_current_state,"))
-        .unwrap();
+    let state = of(Export::SetCurrentState).next().unwrap();
     for (name, v) in [("vx", 0.1f64), ("vy", -1e-7), ("vz", 518.909973)] {
-        let got: f64 = field(state, name).unwrap().parse().unwrap();
+        let got = state.arg(name).and_then(Value::f64).unwrap();
         assert_eq!(got.to_bits(), v.to_bits(), "{name}");
     }
-    let cmd = calls
-        .iter()
-        .find(|l| l.contains(",ed_fm_set_command,") && l.contains("value=0.005"))
+    let cmd = of(Export::SetCommand)
+        .find(|c| c.arg("value").and_then(Value::f32) == Some(1.0 / 200.0))
         .unwrap();
-    assert!(cmd.ends_with(",|"), "{cmd}");
-    let prop = calls
-        .iter()
-        .find(|l| l.contains(",ed_fm_set_property_string,"))
-        .unwrap();
-    assert!(prop.contains("property_name=livery,value=test,|"));
-    let draw = calls
-        .iter()
-        .find(|l| l.contains(",ed_fm_set_draw_args,"))
-        .unwrap();
-    assert!(draw.contains("array=*,size=1106,|"), "{draw}");
-    let param = calls
-        .iter()
-        .find(|l| l.contains(",ed_fm_get_param,"))
-        .unwrap();
-    assert!(param.ends_with(",|,ret=0.0"), "{param}");
+    assert_eq!(cmd.arg("command").and_then(Value::i32), Some(2001));
+    assert!(cmd.out.is_empty(), "{cmd:?}");
+    let prop = of(Export::SetPropertyString).next().unwrap();
+    assert_eq!(
+        prop.arg("property_name").and_then(Value::bytes),
+        Some(&b"livery"[..])
+    );
+    assert_eq!(prop.arg("value").and_then(Value::bytes), Some(&b"test"[..]));
+    let draw = of(Export::SetDrawArgs).next().unwrap();
+    assert_eq!(draw.arg("array"), Some(&Value::Ptr));
+    assert_eq!(draw.arg("size").and_then(Value::usize), Some(1106));
+    let param = of(Export::GetParam).next().unwrap();
+    assert!(param.arg("param_enum").and_then(Value::u32).is_some());
+    assert_eq!(param.out("ret").and_then(Value::f64), Some(0.0));
 
     let k = lines.iter().rev().find(|l| l.starts_with("K,")).unwrap();
     assert!(k.contains("ed_fm_simulate=202"), "{k}");

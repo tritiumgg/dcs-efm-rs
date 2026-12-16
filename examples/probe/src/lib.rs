@@ -24,13 +24,13 @@ pub mod sink;
 use std::cell::Cell;
 use std::fs::OpenOptions;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use dcs_efm::{Arg, CallRecord, DcsConfig, ED_HEADER_REVISION, EXPORTS, Efm, Export};
 
-use crate::format::{Header, Stamp};
+use crate::format::{Header, Schemas, Stamp};
 use crate::sink::{BUFFER_BYTES, Sink};
 
 /// The probe's version.
@@ -48,7 +48,7 @@ pub const SAMPLE_EVERY: u64 = 100;
 /// of DCS 2.9.33 (raw log, not a fixture), the loading frame, 11.7 s before the first
 /// `ed_fm_simulate`, held 4,325 sampled calls (3,876 of them `ed_fm_get_param`)
 /// [seen in DCS 2.9.33]; no test covers it. The cap keeps 2x margin over it. The cap
-/// sizes nothing: at about 70 bytes per line, a full frame is about 0.7 MB of the
+/// sizes nothing: at about 70 bytes per line (format 1; format 2 lines are shorter), a full frame is about 0.7 MB of the
 /// 8 MB log buffer ([`sink::BUFFER_BYTES`]).
 pub const MAX_SAMPLED_PER_FRAME: u64 = 10_000;
 
@@ -107,6 +107,9 @@ static COUNTERS: Counters = Counters {
 
 static START: OnceLock<Instant> = OnceLock::new();
 static SINK: OnceLock<&'static Sink> = OnceLock::new();
+/// The log's schemas. Held while a `C` line is appended, so a schema's `E` line
+/// reaches the buffer before any other thread's `C` line that uses it.
+static SCHEMAS: Mutex<Schemas> = Mutex::new(Schemas::new());
 
 thread_local! {
     static THREAD: Cell<u32> = const { Cell::new(0) };
@@ -268,15 +271,16 @@ impl Efm for Probe {
                 frame,
                 thread: thread_number(),
             };
+            let mut schemas = SCHEMAS.lock().unwrap_or_else(PoisonError::into_inner);
             match redacted_path(rec) {
                 Some(args) => {
                     let rec = CallRecord {
                         args: &args,
                         ..*rec
                     };
-                    sink.line(|w| format::write_call(w, stamp, &rec));
+                    sink.line(|w| schemas.write_call(w, stamp, &rec));
                 }
-                None => sink.line(|w| format::write_call(w, stamp, rec)),
+                None => sink.line(|w| schemas.write_call(w, stamp, rec)),
             }
         }
         if rec.panicked {

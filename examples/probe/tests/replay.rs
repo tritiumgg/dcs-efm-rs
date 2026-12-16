@@ -15,9 +15,10 @@ use dcs_efm::abi::{
     LerxVortex, WindVectorField, WindVectorFieldComponent, WndvfSpace,
 };
 use dcs_efm::fake::{DcsSnapshot, FakeDcs};
+use dcs_efm::replay::{Line, Value};
 use dcs_efm::{CallRecord, DcsConfig, Efm, Export, Host, StartKind};
 use efm_probe::Probe;
-use efm_probe::format::{self, Stamp};
+use efm_probe::format::{Schemas, Stamp};
 
 static HOST: Host<Probe> = Host::new();
 
@@ -47,13 +48,31 @@ fn read_log(logs: &Path, releases: usize) -> String {
     }
 }
 
-/// The `C` lines with `seq` and `t_ns` taken out.
+/// The logged calls without `seq` and `t_ns`, one line each in format 1's layout.
 fn calls(log: &str) -> Vec<String> {
-    log.lines()
-        .filter(|l| l.starts_with("C,"))
-        .map(|l| {
-            let f: Vec<&str> = l.split(',').collect();
-            format!("C,{}", f[3..].join(","))
+    let text = |v: &Value| match v {
+        Value::Null => "~".to_owned(),
+        Value::Ptr => "*".to_owned(),
+        Value::Text(b) => String::from_utf8_lossy(b).into_owned(),
+    };
+    let pairs = |l: &[(String, Value)]| {
+        l.iter()
+            .map(|(n, v)| format!(",{n}={}", text(v)))
+            .collect::<String>()
+    };
+    dcs_efm::replay::parse(log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::Call(c) => Some(format!(
+                "C,{},{},{}{},|{}",
+                c.frame,
+                c.thread,
+                c.export.name(),
+                pairs(&c.args),
+                pairs(&c.out)
+            )),
+            _ => None,
         })
         .collect()
 }
@@ -110,8 +129,8 @@ fn a_replayed_log_logs_the_same_calls() {
     let original = read_log(&first.join("Logs"), SPAWNS.len());
     // The install path keeps only its part from the last `\Mods\` on, in every line.
     assert!(!original.contains(base.0.to_str().unwrap()));
-    let paths: Vec<&str> = original
-        .lines()
+    let paths: Vec<String> = calls(&original)
+        .into_iter()
         .filter(|l| l.contains(",ed_fm_set_plugin_data_install_path,"))
         .collect();
     assert_eq!(paths.len(), SPAWNS.len() - 1);
@@ -159,6 +178,7 @@ fn a_replayed_log_logs_the_same_calls() {
 struct Logger;
 
 static LOG: Mutex<String> = Mutex::new(String::new());
+static SCHEMAS: Mutex<Schemas> = Mutex::new(Schemas::new());
 static LOGGER: Host<Logger> = Host::new();
 
 impl Efm for Logger {
@@ -172,7 +192,11 @@ impl Efm for Logger {
             frame: 0,
             thread: 1,
         };
-        format::write_call(&mut *LOG.lock().unwrap(), stamp, rec).unwrap();
+        SCHEMAS
+            .lock()
+            .unwrap()
+            .write_call(&mut *LOG.lock().unwrap(), stamp, rec)
+            .unwrap();
     }
 }
 
@@ -304,18 +328,24 @@ fn call_every_export(h: &Host<Logger>) {
 #[test]
 fn every_export_replays_with_the_same_inputs() {
     let _ = std::mem::take(&mut *LOG.lock().unwrap());
+    *SCHEMAS.lock().unwrap() = Schemas::new();
     call_every_export(&LOGGER);
     let original = std::mem::take(&mut *LOG.lock().unwrap());
+    let logged = calls(&original);
     for e in Export::ALL {
         assert!(
-            original.contains(&format!(",{},", e.name())),
+            logged
+                .iter()
+                .any(|l| l.contains(&format!(",{},", e.name()))),
             "{} not called",
             e.name()
         );
     }
+    // The replay's log defines its schemas again, in the same order.
+    *SCHEMAS.lock().unwrap() = Schemas::new();
     let n = dcs_efm::replay::replay(&LOGGER, &original).unwrap();
     let replayed = std::mem::take(&mut *LOG.lock().unwrap());
-    assert_eq!(n, original.lines().count());
+    assert_eq!(n, logged.len());
     let (a, b): (Vec<&str>, Vec<&str>) = (original.lines().collect(), replayed.lines().collect());
     assert_eq!(a.len(), b.len());
     for (x, y) in a.iter().zip(&b) {

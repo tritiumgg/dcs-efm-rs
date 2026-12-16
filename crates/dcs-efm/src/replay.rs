@@ -1,21 +1,34 @@
-//! Replay of a probe log: parses probe log format 1 and calls each logged export on a
+//! Replay of a probe log: parses probe log format 2 and calls each logged export on a
 //! [`Host`] with the raw inputs DCS passed.
 //!
 //! The format is defined by the probe (`examples/probe/src/format.rs`). In short, one
 //! record per line, fields separated by `,`:
 //!
 //! ```text
-//! H,format=1,probe=<ver>,dcs_efm=<ver>,ed_header=<rev>,install_path=<p>,cfg_path=<p>,pre_init=<n>
-//! C,<seq>,<t_ns>,<frame>,<thread>,<export>,<name>=<value>,...,|,<name>=<value>,...
+//! H,format=2,probe=<ver>,dcs_efm=<ver>,ed_header=<rev>,install_path=<p>,cfg_path=<p>,pre_init=<n>
+//! E,<schema>,<export>,<input name>,...,|,<output name>,...
+//! C,<seq>,<t_ns>,<frame>,<thread>,<schema>,<value>,...
 //! K,<t_ns>,<frame>,<export>=<count>;<export>=<count>;...
 //! X,<t_ns>,<frame>,dropped=<n>
 //! P,<t_ns>,<frame>,<export>,panics=<n>
 //! S,<t_ns>,<frame>,skipped=<n>
 //! ```
 //!
+//! An `E` line names a schema: an export without its `ed_fm_` prefix and its input
+//! and output names. A `C` line gives the schema's number and one value per name.
+//! [`parse`] reads a log's `E` lines in order, so a `C` line must come after the `E`
+//! line of its schema; a log stays parseable with any `C` lines removed if every `E`
+//! line stays. [`parse_line`] alone knows no schema and rejects a format-2 `C` line.
+//!
 //! A value is `~` (null pointer), `*` (non-null pointer, contents not logged) or text
 //! with `%XX` escapes. Numbers are text in Rust's round-trip form (`NaN`, `inf`,
 //! `-0.0`); [`Value`] parses them on access.
+//!
+//! Format 1 is also read, only so that the committed fixtures parse until they are
+//! recorded in format 2. Its `H` line has `format=1`, and its `C` line names the export
+//! and each value: `C,<seq>,<t_ns>,<frame>,<thread>,<export>,<name>=<value>,...,|,
+//! <name>=<value>,...`. The two kinds of `C` line are told apart by their sixth field:
+//! an export name (`ed_fm_...`) or a schema number.
 //!
 //! [`replay`] gives each pointer input a buffer of its own, filled with the logged
 //! values; contents the log does not hold (draw-argument arrays, the buffers DCS
@@ -38,7 +51,11 @@ use crate::efm::Efm;
 use crate::host::Host;
 
 /// The probe log format version this module reads.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
+
+/// The format version this module also reads, only until the committed fixtures are
+/// recorded in format 2.
+pub const FORMAT_1: u32 = 1;
 
 /// Largest buffer, in elements, that replay gives one pointer input.
 pub const MAX_BUFFER: usize = 1 << 20;
@@ -119,7 +136,7 @@ impl Value {
 /// An `H` line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// Format version; always [`FORMAT`].
+    /// Format version: [`FORMAT`], or [`FORMAT_1`] in the committed fixtures.
     pub format: u32,
     /// The probe's version.
     pub probe: String,
@@ -170,11 +187,26 @@ impl Call {
     }
 }
 
+/// An `E` line: the names a schema gives its `C` lines' values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Schema {
+    /// The schema's number.
+    pub number: u32,
+    /// The export.
+    pub export: Export,
+    /// Input names, in header order.
+    pub inputs: Vec<String>,
+    /// Output names, then `ret`.
+    pub outputs: Vec<String>,
+}
+
 /// One line of a probe log.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
     /// `H`: written at each `ed_fm_configure`.
     Header(Header),
+    /// `E`: a schema, written before its first `C` line.
+    Schema(Schema),
     /// `C`: one call.
     Call(Call),
     /// `K`: calls per export since load.
@@ -300,15 +332,112 @@ fn exact<const N: usize>(f: &[&str], kind: &str) -> Result<(), String> {
     }
 }
 
-/// Parses one line, without its `\n`.
+fn name(n: &str) -> Result<String, String> {
+    if !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        Ok(n.to_owned())
+    } else {
+        Err(format!("bad name {n:?}"))
+    }
+}
+
+/// Parses an `E` line's fields.
+fn schema(f: &[&str]) -> Result<Schema, String> {
+    if f.len() < 4 {
+        return Err("E line too short".into());
+    }
+    let bar = f[3..]
+        .iter()
+        .position(|&x| x == "|")
+        .ok_or("E line has no | field")?
+        + 3;
+    Ok(Schema {
+        number: int(f[1], "schema")?,
+        export: export(&format!("ed_fm_{}", f[2]))?,
+        inputs: f[3..bar]
+            .iter()
+            .map(|n| name(n))
+            .collect::<Result<_, _>>()?,
+        outputs: f[bar + 1..]
+            .iter()
+            .map(|n| name(n))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+/// Reads a log's lines in order, keeping the schemas its `E` lines define.
+#[derive(Clone, Debug, Default)]
+pub struct Parser {
+    schemas: Vec<Schema>,
+}
+
+impl Parser {
+    /// A parser that knows no schema: for the start of a log.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Parses the next line, without its `\n`. An `E` line defines its schema for the
+    /// lines after it.
+    pub fn line(&mut self, line: &str) -> Result<Line, String> {
+        let f: Vec<&str> = line.split(',').collect();
+        match f[0] {
+            "E" => {
+                let s = schema(&f)?;
+                if self.schemas.iter().any(|x| x.number == s.number) {
+                    return Err(format!("schema {} defined twice", s.number));
+                }
+                self.schemas.push(s.clone());
+                Ok(Line::Schema(s))
+            }
+            "C" if f.len() >= 6 && !f[5].starts_with("ed_fm_") => {
+                let number: u32 = int(f[5], "schema")?;
+                let s = self
+                    .schemas
+                    .iter()
+                    .find(|x| x.number == number)
+                    .ok_or_else(|| format!("schema {number} has no E line before it"))?;
+                let values = &f[6..];
+                let n = s.inputs.len() + s.outputs.len();
+                if values.len() != n {
+                    return Err(format!(
+                        "C line has {} values, but schema {number} names {n}",
+                        values.len()
+                    ));
+                }
+                let zip =
+                    |names: &[String], vals: &[&str]| -> Result<Vec<(String, Value)>, String> {
+                        names
+                            .iter()
+                            .zip(vals)
+                            .map(|(n, v)| Ok((n.clone(), parse_value(v)?)))
+                            .collect()
+                    };
+                let (ins, outs) = values.split_at(s.inputs.len());
+                Ok(Line::Call(Call {
+                    seq: int(f[1], "seq")?,
+                    t_ns: int(f[2], "t_ns")?,
+                    frame: int(f[3], "frame")?,
+                    thread: int(f[4], "thread")?,
+                    export: s.export,
+                    args: zip(&s.inputs, ins)?,
+                    out: zip(&s.outputs, outs)?,
+                }))
+            }
+            _ => parse_line(line),
+        }
+    }
+}
+
+/// Parses one line, without its `\n`, knowing no schema: an `E` line parses, but a
+/// format-2 `C` line is an error. Use [`parse`] or [`Parser`] for a log.
 pub fn parse_line(line: &str) -> Result<Line, String> {
     let f: Vec<&str> = line.split(',').collect();
     match f[0] {
         "H" => {
             exact::<8>(&f, "H")?;
             let format = int(named(f[1], "format")?, "format")?;
-            if format != FORMAT {
-                return Err(format!("format {format}, not {FORMAT}"));
+            if format != FORMAT && format != FORMAT_1 {
+                return Err(format!("format {format}, not {FORMAT} or {FORMAT_1}"));
             }
             Ok(Line::Header(Header {
                 format,
@@ -320,6 +449,12 @@ pub fn parse_line(line: &str) -> Result<Line, String> {
                 pre_init: int(named(f[7], "pre_init")?, "pre_init")?,
             }))
         }
+        "E" => schema(&f).map(Line::Schema),
+        "C" if f.len() >= 6 && !f[5].starts_with("ed_fm_") => Err(format!(
+            "C line uses schema {}, but no E line came before it",
+            f[5]
+        )),
+        // Format 1, kept only for the committed fixtures.
         "C" => {
             if f.len() < 7 {
                 return Err("C line too short".into());
@@ -390,10 +525,11 @@ pub fn parse_line(line: &str) -> Result<Line, String> {
 
 /// Parses a whole log. A `\r\n` line end is taken as `\n`.
 pub fn parse(log: &str) -> Result<Vec<Line>, Error> {
+    let mut p = Parser::new();
     log.lines()
         .enumerate()
         .map(|(i, l)| {
-            parse_line(l).map_err(|message| Error {
+            p.line(l).map_err(|message| Error {
                 line: i + 1,
                 message,
             })
