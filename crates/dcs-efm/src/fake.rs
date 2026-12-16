@@ -1,5 +1,6 @@
 //! `FakeDcs`: drives a [`Host`] through its raw entry points, in DCS axes, the way
-//! DCS does. Scripted only; trace replay comes later on the same entry points.
+//! DCS does. Scripted only; [`crate::replay`] replays a probe log on the same entry
+//! points.
 //!
 //! The call orders follow probe runs [seen in DCS]. `FakeDcs` allocates nothing after
 //! [`FakeDcs::spawn`]'s `ed_fm_configure`, so it can run under a counting allocator.

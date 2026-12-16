@@ -18,6 +18,8 @@ mod export;
 #[cfg(feature = "test-support")]
 pub mod fake;
 mod host;
+#[cfg(feature = "test-support")]
+pub mod replay;
 pub mod trace;
 pub mod types;
 
