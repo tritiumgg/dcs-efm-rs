@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/dcs-efm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.100"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+# The panic barrier needs unwinding: with `panic = "abort"`, `catch_unwind` catches nothing.
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"

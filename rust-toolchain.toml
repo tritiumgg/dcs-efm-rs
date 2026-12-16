@@ -1,0 +1,6 @@
+# The only file that names the Rust toolchain. mise does not set a Rust version.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+# The probe DLL and any host DLL build for this target with `cargo xwin`.
+targets = ["x86_64-pc-windows-msvc"]

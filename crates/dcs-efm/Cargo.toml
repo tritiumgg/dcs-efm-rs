@@ -1,0 +1,18 @@
+[package]
+name = "dcs-efm"
+description = "Safe Rust binding of Eagle Dynamics' External Flight Model API for DCS World"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# `FakeDcs` and instance access for tests.
+test-support = []
+
+[dev-dependencies]
+dcs-efm = { path = ".", features = ["test-support"] }
+
+[lints]
+workspace = true

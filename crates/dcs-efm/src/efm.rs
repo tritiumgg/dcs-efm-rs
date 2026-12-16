@@ -1,0 +1,148 @@
+//! The `Efm` trait: one aircraft's side of ED's EFM API.
+
+use crate::trace::CallRecord;
+use crate::types::{
+    Atmosphere, BalanceState, BodyState, Clouds, Command, DcsConfig, DebugText, DrawArgs, FmParam,
+    Loads, MassChange, MassState, PostFeedback, SimEvent, SimEventIn, SimEventOut, StartKind,
+    Surface, Vec3, WorldState,
+};
+
+/// An aircraft's flight model, as DCS sees it through ED's EFM API.
+///
+/// All values are in aerospace axes (body x forward, y right, z down; world north,
+/// east, down) and SI units. [`export_efm!`](crate::export_efm) creates one instance
+/// at each `ed_fm_configure` and drops it at `ed_fm_release`.
+///
+/// Every method but [`configure`](Efm::configure) has a default DCS accepts: a
+/// neutral value, `false`, `None` or nothing. Every method but `configure` must not
+/// allocate or block: DCS calls them inside its frame.
+///
+/// A panic in a method is caught. The call returns its neutral result and the
+/// instance is poisoned; at the next `ed_fm_simulate` the binding drops it and
+/// restarts the aircraft once (see [`Host`](crate::Host)).
+pub trait Efm: Sized + Send + 'static {
+    /// `ed_fm_configure`: create the aircraft. May allocate.
+    fn configure(cfg: &DcsConfig<'_>) -> Self;
+
+    /// Every call DCS makes, in DCS's raw values, after the binding has answered it.
+    /// Also called when no instance exists. Must not allocate after `configure`.
+    fn trace(_rec: &CallRecord<'_>) {}
+
+    /// `ed_fm_cold_start`, `ed_fm_hot_start`, `ed_fm_hot_start_in_air`.
+    fn start(&mut self, _kind: StartKind) {}
+
+    /// `ed_fm_make_balance`. Return true after writing the balanced state into `s`;
+    /// DCS then forces that state on the aircraft [ED header].
+    fn balance(&mut self, _s: &mut BalanceState) -> bool {
+        false
+    }
+
+    /// `ed_fm_set_current_state`.
+    fn set_world_state(&mut self, _s: &WorldState) {}
+
+    /// `ed_fm_set_current_state_body_axis`.
+    fn set_body_state(&mut self, _s: &BodyState) {}
+
+    /// `ed_fm_set_current_mass_state`.
+    fn set_mass_state(&mut self, _m: &MassState) {}
+
+    /// `ed_fm_set_atmosphere`.
+    fn set_atmosphere(&mut self, _a: &Atmosphere) {}
+
+    /// `ed_fm_set_surface`.
+    fn set_surface(&mut self, _s: &Surface) {}
+
+    /// `ed_fm_set_clouds_density`.
+    fn set_clouds(&mut self, _c: &Clouds) {}
+
+    /// `ed_fm_set_command`.
+    fn command(&mut self, _c: Command) {}
+
+    /// `ed_fm_simulate`: one step of `dt` seconds. The binding answers
+    /// `ed_fm_add_local_force` and `ed_fm_add_local_moment` with the result until the
+    /// next step.
+    fn simulate(&mut self, _dt: f64) -> Loads {
+        Loads::ZERO
+    }
+
+    /// `ed_fm_change_mass`: the next mass change, or `None` when there is none.
+    /// The binding calls it once per DCS call, while it returns `Some`.
+    fn next_mass_change(&mut self) -> Option<MassChange> {
+        None
+    }
+
+    /// `ed_fm_get_param`.
+    fn param(&self, _p: FmParam) -> f64 {
+        0.0
+    }
+
+    /// `ed_fm_set_draw_args` and `ed_fm_set_draw_args_v2`.
+    fn draw_args(&self, _out: &mut DrawArgs<'_>) {}
+
+    /// `ed_fm_set_fc3_cockpit_draw_args` and its `_v2`.
+    fn fc3_cockpit_draw_args(&self, _out: &mut DrawArgs<'_>) {}
+
+    /// `ed_fm_get_shake_amplitude`.
+    fn shake_amplitude(&self) -> f64 {
+        0.0
+    }
+
+    /// `ed_fm_set_internal_fuel`, kg.
+    fn set_internal_fuel(&mut self, _kg: f64) {}
+
+    /// `ed_fm_get_internal_fuel`, kg.
+    fn internal_fuel(&self) -> f64 {
+        0.0
+    }
+
+    /// `ed_fm_set_external_fuel`: station, kg, position in body axes.
+    fn set_external_fuel(&mut self, _station: i32, _kg: f64, _pos_body: Vec3) {}
+
+    /// `ed_fm_get_external_fuel`, kg.
+    fn external_fuel(&self) -> f64 {
+        0.0
+    }
+
+    /// `ed_fm_refueling_add_fuel`. The default does what the header says DCS does
+    /// when the export is missing: `set_internal_fuel(internal_fuel() + kg)`.
+    fn refuel_add(&mut self, kg: f64) {
+        self.set_internal_fuel(self.internal_fuel() + kg);
+    }
+
+    /// `ed_fm_suspension_feedback`.
+    fn suspension(&mut self, _post: i32, _f: &PostFeedback) {}
+
+    /// `ed_fm_on_damage`.
+    fn damage(&mut self, _element: i32, _integrity: f64) {}
+
+    /// `ed_fm_repair`.
+    fn repair(&mut self) {}
+
+    /// `ed_fm_need_to_be_repaired`.
+    fn needs_repair(&self) -> bool {
+        false
+    }
+
+    /// `ed_fm_pop_simulation_event`: the next event for DCS, or `None`.
+    fn next_sim_event(&mut self) -> Option<SimEventOut<'_>> {
+        None
+    }
+
+    /// `ed_fm_push_simulation_event`: an event from DCS. Return true if handled.
+    fn sim_event_in(&mut self, _e: &SimEventIn<'_>) -> bool {
+        false
+    }
+
+    /// `ed_fm_set_immortal`, `ed_fm_unlimited_fuel`, `ed_fm_set_easy_flight`,
+    /// `ed_fm_on_planned_failure`, `ed_fm_set_property_numeric`,
+    /// `ed_fm_set_property_string`.
+    fn event(&mut self, _e: SimEvent<'_>) {}
+
+    /// `ed_fm_enable_debug_info`.
+    fn debug_info(&self) -> bool {
+        false
+    }
+
+    /// `ed_fm_debug_watch`: text for DCS's watch window at verbosity `level`.
+    fn debug_watch(&self, _level: i32, _out: &mut DebugText<'_>) {}
+}
