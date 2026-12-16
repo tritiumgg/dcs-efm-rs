@@ -6,7 +6,7 @@ It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex dig
 
 | Path | What it is |
 |---|---|
-| `crates/dcs-efm` | The binding: ED's API declared by hand, the `Efm` trait, typed values in aerospace axes, `export_efm!`, the panic barrier, and `FakeDcs` (feature `test-support`) |
+| `crates/dcs-efm` | The binding: ED's API declared by hand, the `Efm` trait, typed values in aerospace axes, `export_efm!`, the panic barrier, `FakeDcs`, and probe log replay (feature `test-support`) |
 | `examples/probe` | `efm_probe.dll`: answers every call neutrally and logs it in DCS's raw values (format in `examples/probe/src/format.rs`) |
 | `tools/dll-check` | Checks a built DLL's export table against the header revision, and that it imports no dynamic C runtime or socket library |
 

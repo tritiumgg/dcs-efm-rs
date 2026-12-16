@@ -404,6 +404,11 @@ pub fn parse(log: &str) -> Result<Vec<Line>, Error> {
 /// Parses `log` and calls each `C` line's export on `host` with its raw inputs, in
 /// order. Other lines are skipped. Returns the number of calls made. Nothing is
 /// called if the log does not parse.
+///
+/// Calls before the first `ed_fm_configure` are not in the log (the `H` line counts
+/// them in `pre_init`), so they are not replayed. Among them is DCS's first
+/// `ed_fm_set_plugin_data_install_path`; the first configure of a replay therefore
+/// sees no install path. The `H` line's shortened path is not passed in its place.
 pub fn replay<T: Efm>(host: &Host<T>, log: &str) -> Result<usize, Error> {
     let lines = parse(log)?;
     let mut n = 0;
