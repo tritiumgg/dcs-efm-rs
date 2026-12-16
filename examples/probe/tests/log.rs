@@ -72,6 +72,11 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
         dcs.command(2001, i as f32 / 200.0);
         dcs.frame(&snap, 0.006);
     }
+    // A pause: DCS keeps reading params while no frame ends.
+    for _ in 0..6_000 {
+        HOST.ed_fm_get_param(8);
+    }
+    HOST.ed_fm_simulate(0.006);
     dcs.release();
     COUNTING.with(|c| c.set(false));
     assert_eq!(COUNT.with(Cell::get), 0, "allocations after configure");
@@ -98,7 +103,9 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     assert_eq!(field(h, "pre_init"), Some("2"));
     assert_eq!(field(h, "cfg_path"), Some("test.cfg"));
     assert_eq!(field(h, "ed_header"), Some(dcs_efm::ED_HEADER_REVISION));
-    assert!(field(h, "install_path").unwrap().ends_with("Probe"));
+    // Only the part from the last \Mods\ on; the temp folder is not written.
+    assert_eq!(field(h, "install_path"), Some("/Mods/aircraft/Probe"));
+    assert!(!text.contains(root.to_str().unwrap()));
     assert!(lines[1].starts_with("C,3,"), "{}", lines[1]);
     assert!(lines[1].contains(",ed_fm_configure,cfg_path=test.cfg,|"));
 
@@ -111,7 +118,11 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
         .iter()
         .filter(|l| l.contains(",ed_fm_simulate,"))
         .count();
-    assert_eq!(simulates, 200);
+    assert_eq!(simulates, 201);
+    // The pause frame wrote the cap, then one S line for the rest.
+    let s = lines.iter().find(|l| l.starts_with("S,")).unwrap();
+    let skipped: u64 = field(s, "skipped").unwrap().parse().unwrap();
+    assert_eq!(skipped, 6_000 - efm_probe::MAX_SAMPLED_PER_FRAME);
     assert_eq!(
         calls
             .iter()
@@ -119,8 +130,8 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
             .count(),
         200
     );
-    // seq counts every call with no gap.
-    for (i, l) in calls.iter().enumerate() {
+    // seq counts every call with no gap up to the pause.
+    for (i, l) in calls.iter().take(1_000).enumerate() {
         assert_eq!(l.split(',').nth(1).unwrap(), (i + 3).to_string(), "{l}");
     }
 
@@ -155,8 +166,8 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     assert!(param.ends_with(",|,ret=0.0"), "{param}");
 
     let k = lines.iter().rev().find(|l| l.starts_with("K,")).unwrap();
-    assert!(k.contains("ed_fm_simulate=200"), "{k}");
-    assert!(k.contains("ed_fm_get_param=604"), "{k}");
+    assert!(k.contains("ed_fm_simulate=201"), "{k}");
+    assert!(k.contains("ed_fm_get_param=6604"), "{k}");
     assert!(k.contains("ed_fm_release=1"), "{k}");
     assert!(!text.contains("\nX,"));
 }

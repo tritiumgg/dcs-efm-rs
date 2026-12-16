@@ -42,12 +42,7 @@ pub mod __private {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn builds_with_unwinding_panics() {
-        // The panic barrier relies on unwinding. `dll-check` cannot see the panic
-        // strategy, so this test guards the workspace profiles.
-        const { assert!(cfg!(panic = "unwind")) };
-    }
-}
+// The panic barrier needs unwinding: with `panic = "abort"`, `catch_unwind` catches
+// nothing and a panic would end DCS. `dll-check` cannot see the panic strategy.
+#[cfg(not(panic = "unwind"))]
+compile_error!("dcs-efm needs `panic = \"unwind\"`; set it in the profile that builds the DLL");

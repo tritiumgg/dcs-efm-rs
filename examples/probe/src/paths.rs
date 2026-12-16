@@ -20,9 +20,30 @@ pub fn log_dirs(install_path: Option<&str>, user_profile: Option<&Path>) -> Vec<
     dirs
 }
 
+/// The part of a path the log may hold: from its last `\Mods\` on (`\Mods\aircraft\
+/// Probe`), or else its last component. The part before, which names the user's
+/// folders, is never written, so a log can be committed as a fixture.
+pub fn redact(p: &[u8]) -> &[u8] {
+    if let Some(i) = last_mods_bytes(p) {
+        return &p[i..];
+    }
+    let end = p
+        .iter()
+        .rposition(|&c| c != b'\\' && c != b'/')
+        .map_or(0, |i| i + 1);
+    let start = p[..end]
+        .iter()
+        .rposition(|&c| c == b'\\' || c == b'/')
+        .map_or(0, |i| i + 1);
+    &p[start..end]
+}
+
 /// Byte index of the last `\Mods\` (or `/Mods/`), case-insensitive.
 fn last_mods(p: &str) -> Option<usize> {
-    let b = p.as_bytes();
+    last_mods_bytes(p.as_bytes())
+}
+
+fn last_mods_bytes(b: &[u8]) -> Option<usize> {
     (0..b.len().saturating_sub(5)).rev().find(|&i| {
         let sep = |c: u8| c == b'\\' || c == b'/';
         sep(b[i]) && sep(b[i + 5]) && b[i + 1..i + 5].eq_ignore_ascii_case(b"mods")
@@ -60,6 +81,18 @@ mod tests {
         );
         assert!(log_dirs(None, None).is_empty());
         assert!(log_dirs(Some(""), None).is_empty());
+    }
+
+    #[test]
+    fn redact_keeps_only_the_part_from_mods_or_the_last_component() {
+        assert_eq!(
+            redact(br"C:\Users\name\Saved Games\DCS\Mods\aircraft\Probe"),
+            br"\Mods\aircraft\Probe"
+        );
+        assert_eq!(redact(br"C:\Users\name\probe\cfg.lua"), b"cfg.lua");
+        assert_eq!(redact(br"D:\probe\"), b"probe");
+        assert_eq!(redact(b"cfg.lua"), b"cfg.lua");
+        assert_eq!(redact(b""), b"");
     }
 
     #[test]

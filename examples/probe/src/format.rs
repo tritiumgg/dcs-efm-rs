@@ -8,12 +8,15 @@
 //! K,<t_ns>,<frame>,<export>=<count>;<export>=<count>;...
 //! X,<t_ns>,<frame>,dropped=<n>
 //! P,<t_ns>,<frame>,<export>,panics=<n>
+//! S,<t_ns>,<frame>,skipped=<n>
 //! ```
 //!
 //! - `H`: written at each `ed_fm_configure`, before that call's `C` line. `pre_init`
 //!   counts the calls made before the first `ed_fm_configure`, which are not written.
+//!   `install_path` and `cfg_path` keep only the part from the last `\Mods\` on, or
+//!   else the last path component, so no user folder name is written.
 //! - `C`: one call. `seq` counts every call since load, written or not. `t_ns` is
-//!   nanoseconds since the first call. `frame` counts `ed_fm_simulate` calls since
+//!   nanoseconds since the DLL's first call, written or not. `frame` counts `ed_fm_simulate` calls since
 //!   load; a frame's calls carry its number and its `ed_fm_simulate` ends it. `thread`
 //!   numbers threads from 1 in order of their first call. Inputs come before the
 //!   `|` field, outputs after it, in the order and with the names of ED's header (the
@@ -22,6 +25,8 @@
 //!   not yet called are left out.
 //! - `X`: lines dropped because the buffer was full since the last `X` line.
 //! - `P`: a panic the binding caught in that export; `panics` counts them since load.
+//! - `S`: sampled calls not written in the frame that this frame's `ed_fm_simulate`
+//!   ends, because the frame passed the probe's per-frame cap.
 //!
 //! Values:
 //!
@@ -111,6 +116,16 @@ pub fn write_call(w: &mut (impl Write + ?Sized), s: Stamp, rec: &CallRecord<'_>)
         write_arg(w, a)?;
     }
     w.write_char('\n')
+}
+
+/// Writes an `S` line.
+pub fn write_skipped(
+    w: &mut (impl Write + ?Sized),
+    t_ns: u64,
+    frame: u64,
+    skipped: u64,
+) -> fmt::Result {
+    writeln!(w, "S,{t_ns},{frame},skipped={skipped}")
 }
 
 /// Writes a `P` line.

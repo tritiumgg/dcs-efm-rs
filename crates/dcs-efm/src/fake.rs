@@ -1,10 +1,8 @@
 //! `FakeDcs`: drives a [`Host`] through its raw entry points, in DCS axes, the way
-//! DCS does (dcs-behavior.md section 1). Scripted only; trace replay comes later on
-//! the same entry points.
+//! DCS does. Scripted only; trace replay comes later on the same entry points.
 //!
 //! The call orders follow probe runs [seen in DCS]. `FakeDcs` allocates nothing after
-//! [`FakeDcs::load`] and [`FakeDcs::spawn`]'s `ed_fm_configure`, so it can run under a
-//! counting allocator.
+//! [`FakeDcs::spawn`]'s `ed_fm_configure`, so it can run under a counting allocator.
 
 #![allow(unsafe_code)]
 
@@ -23,7 +21,7 @@ pub struct DcsSnapshot {
     /// `ed_fm_set_current_mass_state`: mass, CG, diagonal inertias.
     pub mass: (f64, [f64; 3], [f64; 3]),
     /// `ed_fm_set_current_state`: accel, velocity, position, angular accel, angular
-    /// rate, quaternion `[x, y, z, w]`.
+    /// rate. The quaternion is in [`Self::quat`].
     pub world: [[f64; 3]; 5],
     /// `ed_fm_set_current_state`'s quaternion, `[x, y, z, w]`.
     pub quat: [f64; 4],
@@ -108,7 +106,8 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         self.host
     }
 
-    /// Spawns the aircraft in the order of dcs-behavior.md section 1.1: install path,
+    /// Spawns the aircraft in the load and start order seen in probe runs
+    /// [seen in DCS]: install path,
     /// configure, flags, fuel, change mass, properties, state, start (then
     /// `make_balance` for an air start), draw args and the briefing-screen params.
     /// Returns `make_balance`'s answer and the 15 values, for an air start.
@@ -219,8 +218,8 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         }
     }
 
-    /// One frame in the order of dcs-behavior.md section 1.2, ending with
-    /// `ed_fm_simulate(dt)`. The loads it returns are the previous step's, read
+    /// One frame in the per-frame order seen in probe runs [seen in DCS], ending
+    /// with `ed_fm_simulate(dt)`. The loads it returns are the previous step's, read
     /// before this step [seen in DCS].
     pub fn frame(&mut self, snap: &DcsSnapshot, dt: f64) -> FrameOut {
         let h = self.host;
@@ -287,7 +286,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         self.host.ed_fm_release();
     }
 
-    /// The first 8 draw arguments as the aircraft last wrote them.
+    /// Draw argument `i` as the aircraft last wrote it through `ed_fm_set_draw_args`.
     pub fn draw_arg(&self, i: usize) -> Option<f32> {
         // SAFETY: every bit pattern of the union's first 4 bytes is a valid `f32`.
         self.draw_args.get(i).map(|a| unsafe { a.f })

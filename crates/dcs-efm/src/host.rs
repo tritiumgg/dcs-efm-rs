@@ -166,8 +166,10 @@ impl<T: Efm> State<T> {
         }
     }
 
-    /// Restarts the aircraft once per spawn after a panic: configure, the last start,
-    /// mass, state, atmosphere and surface (spec A2). Allocates.
+    /// Restarts the aircraft once per spawn after a panic: `configure` with the stored
+    /// paths, then the last surface, mass, world state, body state and atmosphere, then
+    /// the last start, in the order DCS sends them at a spawn [seen in DCS]. It does
+    /// not replay fuel, flags, properties, commands, damage or mass changes. Allocates.
     fn restart(&mut self) {
         self.restarted = true;
         self.stats.restarts += 1;
@@ -176,8 +178,8 @@ impl<T: Efm> State<T> {
             return;
         }
         let e = Export::Simulate;
-        if let Some(k) = self.start {
-            self.call(e, |t| t.start(k));
+        if let Some(s) = self.surface {
+            self.call(e, |t| t.set_surface(&s));
         }
         if let Some(m) = self.mass {
             self.call(e, |t| t.set_mass_state(&m));
@@ -191,8 +193,8 @@ impl<T: Efm> State<T> {
         if let Some(a) = self.atmosphere {
             self.call(e, |t| t.set_atmosphere(&a));
         }
-        if let Some(s) = self.surface {
-            self.call(e, |t| t.set_surface(&s));
+        if let Some(k) = self.start {
+            self.call(e, |t| t.start(k));
         }
     }
 }

@@ -8,10 +8,12 @@
 //! on the writer thread. A call traced before the first `ed_fm_configure` is counted
 //! in the `H` line's `pre_init`, not written.
 //!
-//! Sampling: every call of every frame for the first 3,000 frames (18 s) after each
-//! `ed_fm_configure`, then every call of every 100th frame. Calls of exports DCS does
-//! not make every frame (all but steps 1-11 of dcs-behavior.md section 1.2) are
-//! always written.
+//! Sampling: calls of the exports in [`ALWAYS`] are always written. Calls of every
+//! other export are written for the first 3,000 frames (18 s) after each
+//! `ed_fm_configure`, then in every 100th frame. In any frame, at most
+//! [`MAX_SAMPLED_PER_FRAME`] sampled calls other than `ed_fm_simulate` are written;
+//! the rest are counted in an `S` line. This bounds the log while the frame number
+//! stands still (pause, briefing screen).
 
 #![deny(unsafe_code)]
 
@@ -40,28 +42,33 @@ pub const FULL_FRAMES: u64 = 3_000;
 /// is written.
 pub const SAMPLE_EVERY: u64 = 100;
 
-/// Exports DCS calls every frame (dcs-behavior.md section 1.2, steps 1-11)
-/// [seen in DCS]. Every other export is always written.
-pub const PER_FRAME: [Export; 19] = [
-    Export::ChangeMass,
-    Export::GetParam,
-    Export::SuspensionFeedback,
-    Export::AddLocalForce,
-    Export::AddLocalMoment,
-    Export::AddLocalForceComponent,
-    Export::AddLocalMomentComponent,
-    Export::GetShakeAmplitude,
-    Export::PopSimulationEvent,
-    Export::GetInternalFuel,
-    Export::GetExternalFuel,
-    Export::SetDrawArgs,
-    Export::EnableDebugInfo,
-    Export::SetSurface,
-    Export::SetCurrentMassState,
-    Export::SetCurrentState,
-    Export::SetCurrentStateBodyAxis,
-    Export::SetAtmosphere,
-    Export::Simulate,
+/// At most this many sampled calls are written per frame.
+pub const MAX_SAMPLED_PER_FRAME: u64 = 5_000;
+
+/// Exports whose every call is written: life cycle, input, fuel set, damage, flags and
+/// properties. DCS makes these at spawn or on events [seen in DCS for those probed;
+/// unverified for the rest]; `ed_fm_set_command` repeats every 17 ms for a held key
+/// [seen in DCS]. Every other export may come every frame and is sampled.
+pub const ALWAYS: [Export; 19] = [
+    Export::Configure,
+    Export::Release,
+    Export::SetPluginDataInstallPath,
+    Export::ColdStart,
+    Export::HotStart,
+    Export::HotStartInAir,
+    Export::MakeBalance,
+    Export::SetCommand,
+    Export::SetInternalFuel,
+    Export::SetExternalFuel,
+    Export::RefuelingAddFuel,
+    Export::OnPlannedFailure,
+    Export::OnDamage,
+    Export::Repair,
+    Export::SetImmortal,
+    Export::UnlimitedFuel,
+    Export::SetEasyFlight,
+    Export::SetPropertyNumeric,
+    Export::SetPropertyString,
 ];
 
 struct Counters {
@@ -69,6 +76,8 @@ struct Counters {
     frame: AtomicU64,
     configure_frame: AtomicU64,
     pre_init: AtomicU64,
+    frame_sampled: AtomicU64,
+    frame_skipped: AtomicU64,
     calls: [AtomicU64; EXPORTS.len()],
     panics: [AtomicU64; EXPORTS.len()],
     next_thread: AtomicU32,
@@ -79,6 +88,8 @@ static COUNTERS: Counters = Counters {
     frame: AtomicU64::new(0),
     configure_frame: AtomicU64::new(0),
     pre_init: AtomicU64::new(0),
+    frame_sampled: AtomicU64::new(0),
+    frame_skipped: AtomicU64::new(0),
     calls: [const { AtomicU64::new(0) }; EXPORTS.len()],
     panics: [const { AtomicU64::new(0) }; EXPORTS.len()],
     next_thread: AtomicU32::new(1),
@@ -107,11 +118,17 @@ fn t_ns() -> u64 {
     u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// True if a call of `e` in frame `frame` is written.
-pub fn should_write(e: Export, frame: u64, configure_frame: u64) -> bool {
-    !PER_FRAME.contains(&e)
-        || frame.saturating_sub(configure_frame) < FULL_FRAMES
-        || frame.is_multiple_of(SAMPLE_EVERY)
+/// True if a call of `e` in frame `frame` falls in the sample, before the per-frame
+/// cap. `None` for an export in [`ALWAYS`].
+pub fn in_sample(e: Export, frame: u64, configure_frame: u64) -> Option<bool> {
+    if ALWAYS.contains(&e) {
+        None
+    } else {
+        Some(
+            frame.saturating_sub(configure_frame) < FULL_FRAMES
+                || frame.is_multiple_of(SAMPLE_EVERY),
+        )
+    }
 }
 
 /// Writes the `X` and `K` lines after each buffer, on the writer thread.
@@ -166,7 +183,6 @@ pub struct Probe;
 
 impl Efm for Probe {
     fn configure(cfg: &DcsConfig<'_>) -> Self {
-        t_ns();
         COUNTERS
             .configure_frame
             .store(COUNTERS.frame.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -179,8 +195,8 @@ impl Efm for Probe {
                 probe: VERSION,
                 dcs_efm: dcs_efm::VERSION,
                 ed_header: ED_HEADER_REVISION,
-                install_path: cfg.install_path_c().map(|c| c.to_bytes()),
-                cfg_path: cfg.cfg_path_c().map(|c| c.to_bytes()),
+                install_path: cfg.install_path_c().map(|c| paths::redact(c.to_bytes())),
+                cfg_path: cfg.cfg_path_c().map(|c| paths::redact(c.to_bytes())),
                 pre_init: COUNTERS.pre_init.load(Ordering::Relaxed),
             };
             sink.line(|w| format::write_header(w, &h));
@@ -189,6 +205,7 @@ impl Efm for Probe {
     }
 
     fn trace(rec: &CallRecord<'_>) {
+        let t = t_ns();
         let c = &COUNTERS;
         let seq = c.seq.fetch_add(1, Ordering::Relaxed) + 1;
         c.calls[rec.export.index()].fetch_add(1, Ordering::Relaxed);
@@ -201,8 +218,29 @@ impl Efm for Probe {
             c.pre_init.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        let t = t_ns();
-        if should_write(rec.export, frame, c.configure_frame.load(Ordering::Relaxed)) {
+        let write = match in_sample(rec.export, frame, c.configure_frame.load(Ordering::Relaxed)) {
+            None => true,
+            Some(false) => false,
+            Some(true) => {
+                // A frame's ed_fm_simulate is never capped: it ends the frame.
+                if rec.export == Export::Simulate
+                    || c.frame_sampled.fetch_add(1, Ordering::Relaxed) < MAX_SAMPLED_PER_FRAME
+                {
+                    true
+                } else {
+                    c.frame_skipped.fetch_add(1, Ordering::Relaxed);
+                    false
+                }
+            }
+        };
+        if rec.export == Export::Simulate {
+            c.frame_sampled.store(0, Ordering::Relaxed);
+            let skipped = c.frame_skipped.swap(0, Ordering::Relaxed);
+            if skipped > 0 {
+                sink.line(|w| format::write_skipped(w, t, frame, skipped));
+            }
+        }
+        if write {
             let stamp = Stamp {
                 seq,
                 t_ns: t,
@@ -229,12 +267,16 @@ mod tests {
 
     #[test]
     fn sampling_follows_the_rule() {
-        assert!(should_write(Export::GetParam, 2_999, 0));
-        assert!(!should_write(Export::GetParam, 3_001, 0));
-        assert!(should_write(Export::GetParam, 3_100, 0));
-        assert!(should_write(Export::GetParam, 5_001, 3_000));
-        assert!(should_write(Export::SetCommand, 3_001, 0));
-        assert!(should_write(Export::OnDamage, 99_999, 0));
-        assert!(should_write(Export::SetDrawArgsV2, 99_999, 0));
+        assert_eq!(in_sample(Export::GetParam, 2_999, 0), Some(true));
+        assert_eq!(in_sample(Export::GetParam, 3_001, 0), Some(false));
+        assert_eq!(in_sample(Export::GetParam, 3_100, 0), Some(true));
+        assert_eq!(in_sample(Export::GetParam, 5_001, 3_000), Some(true));
+        assert_eq!(in_sample(Export::SetDrawArgsV2, 3_001, 0), Some(false));
+        assert_eq!(
+            in_sample(Export::WindVectorFieldDone, 3_001, 0),
+            Some(false)
+        );
+        assert_eq!(in_sample(Export::SetCommand, 3_001, 0), None);
+        assert_eq!(in_sample(Export::OnDamage, 99_999, 0), None);
     }
 }

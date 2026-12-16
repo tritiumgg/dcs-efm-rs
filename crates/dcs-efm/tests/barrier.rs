@@ -95,7 +95,7 @@ fn a_panic_poisons_then_the_next_simulate_restarts_once() {
     assert_eq!(CONFIGURES.load(Ordering::SeqCst) - before, 2);
     let last = LAST.lock().unwrap().clone();
     let restart = &last[last.len() - 3..];
-    assert_eq!(restart, ["start Hot", "mass 1000", "simulate"]);
+    assert_eq!(restart, ["mass 1000", "start Hot", "simulate"]);
 
     // A second panic in the same spawn is not restarted.
     assert_eq!(host.ed_fm_get_param(8), 0.0);

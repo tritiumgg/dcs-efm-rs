@@ -13,3 +13,7 @@ object = { version = "0.39", default-features = false, features = ["read_core", 
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Writes small PE fixtures in the tests.
+object = { version = "0.39", default-features = false, features = ["read_core", "pe", "std", "write_std"] }
