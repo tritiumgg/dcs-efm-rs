@@ -1,9 +1,10 @@
 //! Parsing probe log format 1 and replaying its calls into a `Host`.
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use dcs_efm::replay::{self, Header, Line, Value, parse, parse_line, parse_value};
-use dcs_efm::{Arg, CallRecord, DcsConfig, Efm, Export, Host};
+use dcs_efm::{Arg, CallRecord, DcsConfig, EXPORTS, Efm, Export, Host, StartKind};
 
 fn text(s: &[u8]) -> Value {
     Value::Text(s.to_vec())
@@ -289,4 +290,105 @@ fn replay_rejects_a_call_with_a_missing_input_and_names_its_line() {
     )
     .unwrap_err();
     assert!(e.message.contains("too large"), "{}", e.message);
+}
+
+// ---- Fixtures: DCS traces ----
+
+/// Calls per export, as `Efm::trace` saw them, and `Efm::start` calls.
+struct Counts {
+    calls: [u64; EXPORTS.len()],
+    starts: u64,
+    panicked: u64,
+}
+
+static COUNTS: Mutex<Counts> = Mutex::new(Counts {
+    calls: [0; EXPORTS.len()],
+    starts: 0,
+    panicked: 0,
+});
+
+struct Counting;
+
+impl Efm for Counting {
+    fn configure(_cfg: &DcsConfig<'_>) -> Self {
+        Counting
+    }
+    fn trace(rec: &CallRecord<'_>) {
+        let mut c = COUNTS.lock().unwrap();
+        c.calls[rec.export.index()] += 1;
+        c.panicked += u64::from(rec.panicked);
+    }
+    fn start(&mut self, _kind: StartKind) {
+        COUNTS.lock().unwrap().starts += 1;
+    }
+}
+
+static FIXTURE_HOST: Host<Counting> = Host::new();
+
+/// Largest fixture file, in bytes.
+const FIXTURE_BUDGET: u64 = 2_000_000;
+
+/// Every `.log` file under the repository's `fixtures/`, sorted.
+fn fixtures() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let mut out = Vec::new();
+    let mut dirs = vec![root];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "log") {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn every_fixture_replays_with_one_start_per_spawn_and_every_call() {
+    let files = fixtures();
+    assert!(files.len() >= 4, "{files:?}");
+    for path in files {
+        let name = path.display();
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert!(size <= FIXTURE_BUDGET, "{name}: {size} bytes");
+        let log = std::fs::read_to_string(&path).unwrap();
+
+        let mut want = [0u64; EXPORTS.len()];
+        let mut spawns = 0;
+        for l in parse(&log).unwrap() {
+            match l {
+                Line::Call(c) => want[c.export.index()] += 1,
+                Line::Header(_) => spawns += 1,
+                _ => {}
+            }
+        }
+        assert!(spawns > 0, "{name}");
+
+        *COUNTS.lock().unwrap() = Counts {
+            calls: [0; EXPORTS.len()],
+            starts: 0,
+            panicked: 0,
+        };
+        let before = FIXTURE_HOST.stats();
+        let n = replay::replay(&FIXTURE_HOST, &log).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let after = FIXTURE_HOST.stats();
+        let got = COUNTS.lock().unwrap();
+
+        assert_eq!(n as u64, want.iter().sum::<u64>(), "{name}");
+        assert_eq!(after.panics, before.panics, "{name}");
+        assert_eq!(got.panicked, 0, "{name}");
+        assert_eq!(got.starts, spawns, "{name}: starts");
+        for &e in Export::ALL {
+            assert_eq!(
+                got.calls[e.index()],
+                want[e.index()],
+                "{name}: {}",
+                e.name()
+            );
+        }
+    }
 }

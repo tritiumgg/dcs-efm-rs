@@ -9,6 +9,16 @@
 //!   `ed_fm_configure`, counting the configure's own frame;
 //! - every `C` line of each frame that holds an `ed_fm_set_command` call.
 //!
+//! With [`Options::ranges`], the last two rules change: every `C` line of each frame
+//! in a range is kept, and an `ed_fm_set_command` line outside the ranges and the
+//! configure windows is dropped, with the rest of its frame. This cuts a log where a
+//! device sends commands in every frame down to the frames of interest.
+//!
+//! With [`Options::spawn`], the cut reads only one spawn of a log. The probe writes
+//! the `H` line at `ed_fm_configure`, after DCS's calls that come before it, so a
+//! spawn starts at the `C` lines just before its `H` line, back to the last
+//! `ed_fm_release` or other line, and runs to the next spawn's start.
+//!
 //! It drops every other `C` line. A frame is the `C` lines that carry one frame
 //! number; its `ed_fm_simulate` ends it.
 //!
@@ -20,6 +30,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::ops::RangeInclusive;
 
 use dcs_efm::Export;
 use dcs_efm::replay::{self, Line};
@@ -31,12 +42,17 @@ pub const DEFAULT_FRAMES: u64 = 300;
 pub const DEFAULT_MAX_BYTES: usize = 2_000_000;
 
 /// What to keep and how large the result may be.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Frames kept whole after each `ed_fm_configure`, counting its own frame.
     pub frames: u64,
     /// Largest result, in bytes.
     pub max_bytes: usize,
+    /// Frame numbers kept whole. When not empty, these replace the frames kept for
+    /// holding an `ed_fm_set_command` (see the crate documentation).
+    pub ranges: Vec<RangeInclusive<u64>>,
+    /// The 1-based spawn to cut, or `None` for the whole log.
+    pub spawn: Option<usize>,
 }
 
 impl Default for Options {
@@ -44,8 +60,27 @@ impl Default for Options {
         Self {
             frames: DEFAULT_FRAMES,
             max_bytes: DEFAULT_MAX_BYTES,
+            ranges: Vec::new(),
+            spawn: None,
         }
     }
+}
+
+/// Parses a range list, `<first>-<last>[,<first>-<last>...]` or a single `<frame>` in
+/// place of a range, inclusive.
+pub fn parse_ranges(s: &str) -> Result<Vec<RangeInclusive<u64>>, String> {
+    s.split(',')
+        .map(|r| {
+            let bad = || format!("not a frame or frame range: {r:?}");
+            let (a, b) = r.split_once('-').unwrap_or((r, r));
+            let a: u64 = a.parse().map_err(|_| bad())?;
+            let b: u64 = b.parse().map_err(|_| bad())?;
+            if a > b {
+                return Err(bad());
+            }
+            Ok(a..=b)
+        })
+        .collect()
 }
 
 /// Why a cut failed.
@@ -53,6 +88,13 @@ impl Default for Options {
 pub enum Error {
     /// A line does not parse as probe log format 1.
     Parse(replay::Error),
+    /// The log has fewer `H` lines than [`Options::spawn`].
+    NoSpawn {
+        /// The spawn asked for.
+        spawn: usize,
+        /// The `H` lines in the log.
+        spawns: usize,
+    },
     /// The result is larger than [`Options::max_bytes`].
     TooLarge {
         /// The result's size.
@@ -61,8 +103,8 @@ pub enum Error {
         max_bytes: usize,
         /// Frames kept whole after each configure.
         frames: u64,
-        /// Frames kept because they hold an `ed_fm_set_command`, outside the
-        /// configure windows.
+        /// Frames kept because they hold an `ed_fm_set_command` or lie in a range,
+        /// outside the configure windows.
         command_frames: usize,
     },
 }
@@ -71,6 +113,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Parse(e) => e.fmt(f),
+            Error::NoSpawn { spawn, spawns } => {
+                write!(f, "there is no spawn {spawn}: the log has {spawns}")
+            }
             Error::TooLarge {
                 bytes,
                 max_bytes,
@@ -80,7 +125,8 @@ impl fmt::Display for Error {
                 f,
                 "the cut is {bytes} bytes, over the limit of {max_bytes} bytes \
                  ({frames} frames after each configure, plus {command_frames} frames \
-                 with an ed_fm_set_command); keep fewer frames or raise the limit"
+                 with an ed_fm_set_command or in the ranges); keep fewer frames or \
+                 raise the limit"
             ),
         }
     }
@@ -98,27 +144,63 @@ pub struct Cut {
     /// Lines kept.
     pub lines_out: usize,
     /// Frames kept because they hold an `ed_fm_set_command`, outside the configure
-    /// windows.
+    /// windows. With [`Options::ranges`], the frames with calls kept because they lie
+    /// in a range, outside the configure windows.
     pub command_frames: usize,
     /// The 1-based number of a last line dropped because it has no `\n`.
     pub partial_line: Option<usize>,
 }
 
+/// The index of each spawn's first line (see the crate documentation).
+fn spawn_starts(parsed: &[(&str, Line)]) -> Vec<usize> {
+    let pre_configure = |l: &Line| matches!(l, Line::Call(c) if c.export != Export::Release);
+    let mut starts = Vec::new();
+    for (i, (_, l)) in parsed.iter().enumerate() {
+        if matches!(l, Line::Header(_)) {
+            let prev = starts.last().map_or(0, |&s| s + 1);
+            let mut s = i;
+            while s > prev && pre_configure(&parsed[s - 1].1) {
+                s -= 1;
+            }
+            starts.push(s);
+        }
+    }
+    starts
+}
+
 /// Cuts `log` as the crate documentation says. Fails if a line does not parse or the
 /// result is larger than `opts.max_bytes`.
-pub fn cut(log: &str, opts: Options) -> Result<Cut, Error> {
+pub fn cut(log: &str, opts: &Options) -> Result<Cut, Error> {
     let whole = log.rfind('\n').map_or("", |i| &log[..=i]);
     let partial_line = (whole.len() < log.len()).then(|| whole.lines().count() + 1);
     let lines = replay::parse(whole).map_err(Error::Parse)?;
-    let parsed: Vec<(&str, Line)> = whole.lines().zip(lines).collect();
+    let mut parsed: Vec<(&str, Line)> = whole.lines().zip(lines).collect();
+    let lines_in = parsed.len() + usize::from(partial_line.is_some());
+    if let Some(spawn) = opts.spawn {
+        let starts = spawn_starts(&parsed);
+        let Some(&first) = starts.get(spawn - 1) else {
+            return Err(Error::NoSpawn {
+                spawn,
+                spawns: starts.len(),
+            });
+        };
+        let end = starts.get(spawn).copied().unwrap_or(parsed.len());
+        parsed.truncate(end);
+        parsed.drain(..first);
+    }
 
+    let ranged = !opts.ranges.is_empty();
+    let in_range = |f: u64| opts.ranges.iter().any(|r| r.contains(&f));
     let mut windows = Vec::new();
     let mut commands = BTreeSet::new();
     for (_, l) in &parsed {
         if let Line::Call(c) = l {
             match c.export {
                 Export::Configure => windows.push(c.frame..c.frame.saturating_add(opts.frames)),
-                Export::SetCommand => {
+                Export::SetCommand if !ranged => {
+                    commands.insert(c.frame);
+                }
+                _ if ranged && in_range(c.frame) => {
                     commands.insert(c.frame);
                 }
                 _ => {}
@@ -127,16 +209,13 @@ pub fn cut(log: &str, opts: Options) -> Result<Cut, Error> {
     }
     let in_window = |f: u64| windows.iter().any(|w| w.contains(&f));
     let command_frames = commands.iter().filter(|&&f| !in_window(f)).count();
+    let always = |e: Export| efm_probe::ALWAYS.contains(&e) && !(ranged && e == Export::SetCommand);
 
     let mut text = String::new();
     let mut lines_out = 0;
     for (raw, l) in &parsed {
         let keep = match l {
-            Line::Call(c) => {
-                efm_probe::ALWAYS.contains(&c.export)
-                    || in_window(c.frame)
-                    || commands.contains(&c.frame)
-            }
+            Line::Call(c) => always(c.export) || in_window(c.frame) || commands.contains(&c.frame),
             _ => true,
         };
         if keep {
@@ -155,7 +234,7 @@ pub fn cut(log: &str, opts: Options) -> Result<Cut, Error> {
     }
     Ok(Cut {
         text,
-        lines_in: parsed.len() + usize::from(partial_line.is_some()),
+        lines_in,
         lines_out,
         command_frames,
         partial_line,

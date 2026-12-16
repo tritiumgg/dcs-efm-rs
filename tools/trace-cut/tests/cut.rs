@@ -119,7 +119,7 @@ fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
         frames: KEEP,
         ..Options::default()
     };
-    let c = cut(&log, opts).unwrap();
+    let c = cut(&log, &opts).unwrap();
 
     // The expected lines, found from the text alone.
     let mut configure = Vec::new();
@@ -189,29 +189,124 @@ fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
 }
 
 #[test]
+fn ranges_keep_their_frames_and_replace_the_command_frames() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let log = original_log();
+    let configure: Vec<u64> = log
+        .lines()
+        .filter(|l| l.starts_with("C,") && fields(l)[5] == "ed_fm_configure")
+        .map(|l| fields(l)[3].parse().unwrap())
+        .collect();
+    assert_eq!(configure.len(), 2);
+    // The frame counter runs on across tests, so ranges count from the first spawn.
+    // Its frame 9 holds a command; frames 12 and 13 hold none.
+    let s = configure[0];
+    let ranges = vec![s + 9..=s + 9, s + 12..=s + 13];
+    let opts = Options {
+        frames: KEEP,
+        ranges: ranges.clone(),
+        ..Options::default()
+    };
+    let c = cut(&log, &opts).unwrap();
+    let always: Vec<&str> = efm_probe::ALWAYS
+        .iter()
+        .filter(|&&e| e != Export::SetCommand)
+        .map(|e| e.name())
+        .collect();
+    let expected: Vec<&str> = log
+        .lines()
+        .filter(|l| {
+            let f = fields(l);
+            if f[0] != "C" {
+                return true;
+            }
+            let frame: u64 = f[3].parse().unwrap();
+            always.contains(&f[5])
+                || configure.iter().any(|&s| (s..s + KEEP).contains(&frame))
+                || ranges.iter().any(|r| r.contains(&frame))
+        })
+        .collect();
+    let kept: Vec<&str> = c.text.lines().collect();
+    assert_eq!(kept, expected);
+    assert_eq!(c.command_frames, 3);
+    // The commands kept: frame 2 of each spawn (in a configure window) and frame 9.
+    let commands = |t: &str| t.matches(",ed_fm_set_command,").count();
+    assert_eq!(commands(&log), 2 * COMMAND_AT.len());
+    assert_eq!(commands(&c.text), 3);
+    let simulates = |t: &str| t.matches(",ed_fm_simulate,dt=").count();
+    assert_eq!(simulates(&c.text), 2 * KEEP as usize + 3);
+
+    let _ = std::mem::take(&mut REPLAYED.lock().unwrap().text);
+    let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
+    assert_eq!(n, kept.iter().filter(|l| l.starts_with("C,")).count());
+}
+
+#[test]
+fn a_spawn_cut_keeps_only_that_spawns_lines() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let log = original_log();
+    let h: Vec<usize> = log
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("H,"))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(h.len(), 2);
+    let lines: Vec<&str> = log.lines().collect();
+    // The second spawn's install-path call comes before its `H` line, so it starts
+    // there.
+    assert!(lines[h[1] - 1].contains(",ed_fm_set_plugin_data_install_path,"));
+    assert!(lines[h[1] - 2].starts_with("P,"));
+    let s2 = h[1] - 1;
+    for (spawn, want) in [(1, &lines[..s2]), (2, &lines[s2..])] {
+        let opts = Options {
+            spawn: Some(spawn),
+            ..Options::default()
+        };
+        let c = cut(&log, &opts).unwrap();
+        assert_eq!(c.text.lines().collect::<Vec<_>>(), want, "spawn {spawn}");
+        assert_eq!(c.lines_in, lines.len());
+        assert_eq!(c.text.matches(",ed_fm_configure,").count(), 1);
+    }
+    let opts = Options {
+        spawn: Some(3),
+        ..Options::default()
+    };
+    let e = cut(&log, &opts).unwrap_err();
+    assert_eq!(
+        e,
+        Error::NoSpawn {
+            spawn: 3,
+            spawns: 2
+        }
+    );
+    assert!(e.to_string().contains("no spawn 3"), "{e}");
+}
+
+#[test]
 fn a_cut_over_the_byte_limit_fails_with_its_size() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let log = original_log();
-    let full = cut(&log, Options::default()).unwrap();
+    let full = cut(&log, &Options::default()).unwrap();
     // 300 frames cover every frame of this short log.
     assert!(full.text == log);
     let opts = Options {
         max_bytes: full.text.len() - 1,
         ..Options::default()
     };
-    let e = cut(&log, opts).unwrap_err();
+    let e = cut(&log, &opts).unwrap_err();
     assert!(matches!(e, Error::TooLarge { bytes, .. } if bytes == full.text.len()));
     assert!(e.to_string().contains("over the limit"), "{e}");
     let opts = Options {
         max_bytes: full.text.len(),
         ..Options::default()
     };
-    assert!(cut(&log, opts).is_ok());
+    assert!(cut(&log, &opts).is_ok());
 }
 
 #[test]
 fn a_line_that_does_not_parse_fails_with_its_number() {
-    let e = cut("K,1,0,\nC,1,2\n", Options::default()).unwrap_err();
+    let e = cut("K,1,0,\nC,1,2\n", &Options::default()).unwrap_err();
     assert!(matches!(e, Error::Parse(ref p) if p.line == 2), "{e:?}");
     assert!(e.to_string().starts_with("line 2: "), "{e}");
 }
@@ -220,16 +315,16 @@ fn a_line_that_does_not_parse_fails_with_its_number() {
 fn a_last_line_without_a_line_end_is_dropped_and_reported() {
     let whole = "K,1,0,\nX,2,0,dropped=1\n";
     // Cut mid-value: it would not parse, and must not fail the cut.
-    let c = cut(&format!("{whole}C,3,4,0,1,ed_fm_simu"), Options::default()).unwrap();
+    let c = cut(&format!("{whole}C,3,4,0,1,ed_fm_simu"), &Options::default()).unwrap();
     assert_eq!(c.text, whole);
     assert_eq!((c.partial_line, c.lines_in, c.lines_out), (Some(3), 3, 2));
     // Cut where it still parses, with a wrong value: dropped all the same.
-    let c = cut(&format!("{whole}X,3,0,dropped=1"), Options::default()).unwrap();
+    let c = cut(&format!("{whole}X,3,0,dropped=1"), &Options::default()).unwrap();
     assert_eq!((c.text.as_str(), c.partial_line), (whole, Some(3)));
     // A log that ends with a line end loses nothing.
-    let c = cut(whole, Options::default()).unwrap();
+    let c = cut(whole, &Options::default()).unwrap();
     assert_eq!((c.text.as_str(), c.partial_line), (whole, None));
     // A first line with no line end is the whole log, and partial.
-    let c = cut("K,1,0,", Options::default()).unwrap();
+    let c = cut("K,1,0,", &Options::default()).unwrap();
     assert_eq!((c.text.as_str(), c.partial_line), ("", Some(1)));
 }
