@@ -1,0 +1,11 @@
+[package]
+name = "probe-install"
+description = "Installs and removes the probe mod and missions in a DCS Saved Games folder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

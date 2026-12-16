@@ -60,3 +60,18 @@ n=$(find "$out" -name '*.lua' | wc -l | tr -d ' ')
 [ "$n" -gt 0 ] || { echo "probe-mod: no Lua files in $src" >&2; exit 1; }
 echo "probe-mod: $n Lua files pass luac -p; staged in $out"
 '''
+
+[tasks.probe-package]
+description = "Cross-build probe-install.exe and stage it with the probe mod in target/probe-package"
+depends = ["probe-mod"]
+# POSIX shell only (macOS, Linux), as probe-mod.
+run = '''
+set -eu
+sh tools/xwin-lock.sh cargo xwin build --release -p probe-install --target x86_64-pc-windows-msvc
+out=target/probe-package
+rm -rf "$out"
+mkdir -p "$out"
+cp target/x86_64-pc-windows-msvc/release/probe-install.exe "$out/"
+cp -R target/probe-mod "$out/probe-mod"
+echo "probe-package: staged probe-install.exe and probe-mod/ in $out"
+'''

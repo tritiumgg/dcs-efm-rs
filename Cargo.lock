@@ -89,6 +89,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-install"
+version = "0.1.0"
+
+[[package]]
 name = "trace-cut"
 version = "0.1.0"
 dependencies = [
