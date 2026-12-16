@@ -6,7 +6,7 @@
 //! answers DCS's loops, and keeps panics from crossing into DCS.
 //!
 //! DCS behavior the binding builds on is tagged in the docs: [ED header] for ED's
-//! header, [seen in DCS] for a probe run or flight, [unverified] otherwise.
+//! header, [seen in DCS] for a probe run or flight, \[unverified\] otherwise.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]

@@ -260,13 +260,13 @@ pub struct BodyState {
     /// positive with the airflow from below [seen in DCS 2.9.33:
     /// `fixtures/dcs-2.9.33.31054/cold.log`, `air.log`]. Below about 1 m/s it does not
     /// follow the velocity [seen in DCS 2.9.33: `cold.log`]. Whether the velocity is
-    /// relative to the ground or the air is [unverified]: every traced run had no wind.
+    /// relative to the ground or the air is \[unverified\]: every traced run had no wind.
     pub aoa: f64,
     /// Angle of sideslip as DCS gives it, rad: `asin(v / |V|)` of the body velocity,
     /// positive with the airflow from the right [seen in DCS 2.9.33:
     /// `fixtures/dcs-2.9.33.31054/cold.log`]. Below about 1 m/s it does not follow the
     /// velocity [seen in DCS 2.9.33: `cold.log`]. Whether the velocity is relative to
-    /// the ground or the air is [unverified]: every traced run had no wind.
+    /// the ground or the air is \[unverified\]: every traced run had no wind.
     pub aos: f64,
 }
 
@@ -392,8 +392,11 @@ pub struct MassChange {
 /// angles of the next `ed_fm_set_current_state` quaternion [seen in DCS 2.9.33:
 /// `fixtures/dcs-2.9.33.31054/air.log`], but only yaw is nonzero there. Pitch is
 /// [seen in DCS]. The body-axis call's pitch and roll signs match the quaternion's
-/// for pitch -0.13..0 rad and roll 0..0.49 rad [seen in DCS 2.9.33: `cold.log`];
-/// that `make_balance` uses the same roll sign is [unverified].
+/// for pitch -0.13..0 rad and roll 0..0.49 rad [seen in DCS 2.9.33: `cold.log`].
+/// Every traced balance call (air spawns only) passes roll 0, and the mission
+/// editor cannot set roll for an air spawn (owner), so no trace shows the balance
+/// roll sign. The balance roll is assumed to follow the per-frame convention, right
+/// wing down positive \[unverified\].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BalanceState {
     /// Acceleration, m/s2.

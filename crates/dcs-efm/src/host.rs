@@ -57,7 +57,7 @@ impl HostStats {
 
 /// One DLL's binding state: the instance and what DCS last told it.
 ///
-/// Create it with `Host::new()` in a `static`; [`export_efm!`] does this.
+/// Create it with `Host::new()` in a `static`; [`export_efm!`](crate::export_efm) does this.
 pub struct Host<T: Efm> {
     state: Mutex<State<T>>,
 }

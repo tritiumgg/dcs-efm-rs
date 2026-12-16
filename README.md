@@ -32,7 +32,7 @@ Probe logs recorded in DCS 2.9.33.31054 with the probe missions, each at most 2,
 `rust-toolchain.toml` pins Rust; `mise.toml` pins `cargo-xwin` and Lua 5.1.5 and holds the tasks. Run `mise install`, then:
 
 - `mise run test`: the workspace tests.
-- `mise run lint`: format check and clippy.
+- `mise run lint`: format check, clippy, and `cargo doc` with warnings as errors.
 - `mise run probe-dll`: cross-builds `target/x86_64-pc-windows-msvc/release/efm_probe.dll` with the C runtime linked statically, then runs `dll-check` on it.
 - `mise run probe-mod`: runs `probe-dll`, stages `examples/probe/mod` with the DLL in `target/probe-mod/`, without `Missions/src`, and runs Lua 5.1's `luac -p` on every `.lua` file. It runs on macOS and Linux only. To fly the probe, copy `target/probe-mod/` to `<DCS user folder>\Mods\aircraft\efm-probe` [seen in DCS 2.9.33].
 

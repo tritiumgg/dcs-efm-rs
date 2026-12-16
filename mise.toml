@@ -21,10 +21,11 @@ description = "Run the workspace tests on the host"
 run = "cargo test --workspace"
 
 [tasks.lint]
-description = "Format check and clippy"
+description = "Format check, clippy and rustdoc"
 run = [
   "cargo fmt --check",
   "cargo clippy --workspace --all-targets -- -D warnings",
+  "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace",
 ]
 
 [tasks.probe-dll]

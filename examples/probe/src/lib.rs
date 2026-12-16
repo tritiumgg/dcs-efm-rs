@@ -1,7 +1,7 @@
 //! The probe DLL: it answers every `ed_fm_*` call with a neutral value and logs every
 //! call DCS makes, with its raw arguments in DCS axes, so its log can be replayed.
 //!
-//! The log format is in [`format`]. The log goes to `<DCS user folder>\Logs\
+//! The log format is in [`format`](mod@format). The log goes to `<DCS user folder>\Logs\
 //! efm-probe-<unix seconds>.log` ([`paths`]).
 //!
 //! Allocation: only in the first `ed_fm_configure` (buffers, file, writer thread) and
