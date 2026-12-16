@@ -73,7 +73,8 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
         dcs.frame(&snap, 0.006);
     }
     // A pause: DCS keeps reading params while no frame ends.
-    for _ in 0..6_000 {
+    let pause = efm_probe::MAX_SAMPLED_PER_FRAME + 1_000;
+    for _ in 0..pause {
         HOST.ed_fm_get_param(8);
     }
     HOST.ed_fm_simulate(0.006);
@@ -122,7 +123,7 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     // The pause frame wrote the cap, then one S line for the rest.
     let s = lines.iter().find(|l| l.starts_with("S,")).unwrap();
     let skipped: u64 = field(s, "skipped").unwrap().parse().unwrap();
-    assert_eq!(skipped, 6_000 - efm_probe::MAX_SAMPLED_PER_FRAME);
+    assert_eq!(skipped, pause - efm_probe::MAX_SAMPLED_PER_FRAME);
     assert_eq!(
         calls
             .iter()
@@ -167,7 +168,9 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
 
     let k = lines.iter().rev().find(|l| l.starts_with("K,")).unwrap();
     assert!(k.contains("ed_fm_simulate=201"), "{k}");
-    assert!(k.contains("ed_fm_get_param=6604"), "{k}");
+    // 604 outside the pause.
+    let params = 604 + pause;
+    assert!(k.contains(&format!("ed_fm_get_param={params};")), "{k}");
     assert!(k.contains("ed_fm_release=1"), "{k}");
     assert!(!text.contains("\nX,"));
 }
