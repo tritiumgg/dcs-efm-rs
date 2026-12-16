@@ -27,6 +27,9 @@ pub use host::{Host, HostStats};
 pub use trace::{Arg, CallRecord};
 pub use types::*;
 
+/// This crate's version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[doc(hidden)]
 pub mod __private {
     use std::panic::{AssertUnwindSafe, catch_unwind};

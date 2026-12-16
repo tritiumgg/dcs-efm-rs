@@ -1,0 +1,37 @@
+# Tools and tasks for this repository. Run `mise install` in the worktree.
+#
+# rust-toolchain.toml alone names the Rust toolchain. Clearing RUSTUP_TOOLCHAIN
+# keeps a mise rust tool from overriding it; do not run `mise use rust@...`.
+
+[env]
+RUSTUP_TOOLCHAIN = ""
+# Link the MSVC C runtime statically, so the DLL needs no Visual C++ runtime on
+# the player's PC. dll-check fails the build if a dynamic CRT is imported.
+CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
+
+[tools]
+# Cross-builds the Windows DLL on macOS and Linux. On its first run it fetches
+# the MSVC CRT and Windows SDK, which needs Microsoft's license accepted.
+"cargo:cargo-xwin" = { version = "0.24.2", os = ["linux", "macos"] }
+
+[tasks.test]
+description = "Run the workspace tests on the host"
+run = "cargo test --workspace"
+
+[tasks.lint]
+description = "Format check and clippy"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+]
+
+[tasks.probe-dll]
+description = "Cross-build the probe DLL and check its export and import tables"
+run = [
+  "sh tools/xwin-lock.sh cargo xwin build --release -p efm-probe --target x86_64-pc-windows-msvc",
+  "cargo run -q -p dll-check -- target/x86_64-pc-windows-msvc/release/efm_probe.dll",
+]
+run_windows = [
+  "cargo build --release -p efm-probe --target x86_64-pc-windows-msvc",
+  "cargo run -q -p dll-check -- target/x86_64-pc-windows-msvc/release/efm_probe.dll",
+]

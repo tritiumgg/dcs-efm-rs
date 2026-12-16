@@ -1,0 +1,15 @@
+[package]
+name = "dll-check"
+description = "Checks a built EFM DLL's PE export and import tables"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dcs-efm = { path = "../../crates/dcs-efm" }
+object = { version = "0.39", default-features = false, features = ["read_core", "pe", "std"] }
+
+[lints]
+workspace = true

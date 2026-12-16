@@ -2,6 +2,22 @@
 
 A safe Rust binding of Eagle Dynamics' External Flight Model (EFM) API for DCS World. It includes a fake DCS host for tests and a probe DLL that records how DCS calls an EFM. It knows no aircraft.
 
+It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex digits of the SHA-256 of `wHumanCustomPhysicsAPI.h`, then of `wHumanCustomPhysicsAPI_ImplementationDeclare.h`).
+
+| Path | What it is |
+|---|---|
+| `crates/dcs-efm` | The binding: ED's API declared by hand, the `Efm` trait, typed values in aerospace axes, `export_efm!`, the panic barrier, and `FakeDcs` (feature `test-support`) |
+| `examples/probe` | `efm_probe.dll`: answers every call neutrally and logs it in DCS's raw values (format in `examples/probe/src/format.rs`) |
+| `tools/dll-check` | Checks a built DLL's export table against the header revision, and that it imports no dynamic C runtime or socket library |
+
+## Build
+
+`rust-toolchain.toml` pins Rust; `mise.toml` pins `cargo-xwin` and holds the tasks. Run `mise install`, then:
+
+- `mise run test`: the workspace tests.
+- `mise run lint`: format check and clippy.
+- `mise run probe-dll`: cross-builds `target/x86_64-pc-windows-msvc/release/efm_probe.dll` with the C runtime linked statically, then runs `dll-check` on it.
+
 ## License
 
 Copyright (C) 2026 tritiumgg

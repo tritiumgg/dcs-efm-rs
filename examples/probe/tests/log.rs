@@ -1,0 +1,162 @@
+//! The probe, driven in-process by `FakeDcs`, writes a log with every call and
+//! allocates nothing on the calling thread after `ed_fm_configure`.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::ffi::CString;
+use std::time::{Duration, Instant};
+
+use dcs_efm::fake::{DcsSnapshot, FakeDcs};
+use dcs_efm::{Host, StartKind};
+use efm_probe::Probe;
+
+struct Counting;
+
+thread_local! {
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+    static COUNT: Cell<u64> = const { Cell::new(0) };
+}
+
+fn note() {
+    let _ = COUNTING.try_with(|on| {
+        if on.get() {
+            let _ = COUNT.try_with(|c| c.set(c.get() + 1));
+        }
+    });
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        note();
+        // SAFETY: forwarded from the caller.
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        // SAFETY: forwarded from the caller.
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        note();
+        // SAFETY: forwarded from the caller.
+        unsafe { System.realloc(p, l, n) }
+    }
+}
+
+#[global_allocator]
+static ALLOC: Counting = Counting;
+
+static HOST: Host<Probe> = Host::new();
+
+fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!("{name}=");
+    line.split(',').find_map(|f| f.strip_prefix(key.as_str()))
+}
+
+#[test]
+fn the_probe_logs_every_call_losslessly_without_allocating() {
+    let root = std::env::temp_dir().join(format!("efm-probe-test-{}", std::process::id()));
+    let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
+    std::fs::create_dir_all(&install).unwrap();
+    let install_c = CString::new(install.to_str().unwrap()).unwrap();
+
+    // A call before the first configure is counted, not written.
+    HOST.ed_fm_get_param(8);
+
+    let mut dcs = FakeDcs::new(&HOST);
+    let mut snap = DcsSnapshot::AT_REST;
+    snap.world[1] = [0.1, -1e-7, 518.909973];
+    dcs.spawn(&install_c, StartKind::Hot, &snap, 100.0);
+
+    COUNTING.with(|c| c.set(true));
+    for i in 0..200 {
+        dcs.command(2001, i as f32 / 200.0);
+        dcs.frame(&snap, 0.006);
+    }
+    dcs.release();
+    COUNTING.with(|c| c.set(false));
+    assert_eq!(COUNT.with(Cell::get), 0, "allocations after configure");
+
+    let logs = root.join("Saved Games/DCS/Logs");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let text = loop {
+        let text = std::fs::read_dir(&logs)
+            .ok()
+            .and_then(|mut d| d.next())
+            .and_then(|e| std::fs::read_to_string(e.ok()?.path()).ok())
+            .unwrap_or_default();
+        if text.contains("\nK,") || Instant::now() > deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let lines: Vec<&str> = text.lines().collect();
+    let h = lines[0];
+    assert!(h.starts_with("H,format=1,"), "{h}");
+    // The get_param and the install path call came before the first configure.
+    assert_eq!(field(h, "pre_init"), Some("2"));
+    assert_eq!(field(h, "cfg_path"), Some("test.cfg"));
+    assert_eq!(field(h, "ed_header"), Some(dcs_efm::ED_HEADER_REVISION));
+    assert!(field(h, "install_path").unwrap().ends_with("Probe"));
+    assert!(lines[1].starts_with("C,3,"), "{}", lines[1]);
+    assert!(lines[1].contains(",ed_fm_configure,cfg_path=test.cfg,|"));
+
+    let calls: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.starts_with("C,"))
+        .collect();
+    let simulates = calls
+        .iter()
+        .filter(|l| l.contains(",ed_fm_simulate,"))
+        .count();
+    assert_eq!(simulates, 200);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|l| l.contains(",ed_fm_set_command,"))
+            .count(),
+        200
+    );
+    // seq counts every call with no gap.
+    for (i, l) in calls.iter().enumerate() {
+        assert_eq!(l.split(',').nth(1).unwrap(), (i + 3).to_string(), "{l}");
+    }
+
+    // DCS's raw values come back bit for bit.
+    let state = calls
+        .iter()
+        .find(|l| l.contains(",ed_fm_set_current_state,"))
+        .unwrap();
+    for (name, v) in [("vx", 0.1f64), ("vy", -1e-7), ("vz", 518.909973)] {
+        let got: f64 = field(state, name).unwrap().parse().unwrap();
+        assert_eq!(got.to_bits(), v.to_bits(), "{name}");
+    }
+    let cmd = calls
+        .iter()
+        .find(|l| l.contains(",ed_fm_set_command,") && l.contains("value=0.005"))
+        .unwrap();
+    assert!(cmd.ends_with(",|"), "{cmd}");
+    let prop = calls
+        .iter()
+        .find(|l| l.contains(",ed_fm_set_property_string,"))
+        .unwrap();
+    assert!(prop.contains("property_name=livery,value=test,|"));
+    let draw = calls
+        .iter()
+        .find(|l| l.contains(",ed_fm_set_draw_args,"))
+        .unwrap();
+    assert!(draw.contains("array=*,size=1106,|"), "{draw}");
+    let param = calls
+        .iter()
+        .find(|l| l.contains(",ed_fm_get_param,"))
+        .unwrap();
+    assert!(param.ends_with(",|,ret=0.0"), "{param}");
+
+    let k = lines.iter().rev().find(|l| l.starts_with("K,")).unwrap();
+    assert!(k.contains("ed_fm_simulate=200"), "{k}");
+    assert!(k.contains("ed_fm_get_param=604"), "{k}");
+    assert!(k.contains("ed_fm_release=1"), "{k}");
+    assert!(!text.contains("\nX,"));
+}

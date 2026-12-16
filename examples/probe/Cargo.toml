@@ -1,0 +1,22 @@
+[package]
+name = "efm-probe"
+description = "A DLL that logs every call DCS makes to an EFM, in DCS's raw values"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "efm_probe"
+# cdylib for DCS; rlib so the tests can drive the probe in-process.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dcs-efm = { path = "../../crates/dcs-efm" }
+
+[dev-dependencies]
+dcs-efm = { path = "../../crates/dcs-efm", features = ["test-support"] }
+
+[lints]
+workspace = true
