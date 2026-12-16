@@ -7,6 +7,7 @@ It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex dig
 | Path | What it is |
 |---|---|
 | `crates/dcs-efm` | The binding: ED's API declared by hand, the `Efm` trait, typed values in aerospace axes, `export_efm!`, the panic barrier, `FakeDcs`, and probe log replay (feature `test-support`) |
+| `docs/decisions` | Architecture decision records: why the project is built as it is |
 | `examples/probe` | `efm_probe.dll`: answers every call neutrally and logs it in DCS's raw values (format in `examples/probe/src/format.rs`) |
 | `examples/probe/mod` | The probe mod: a placeholder helicopter on a stock DCS shape that loads `efm_probe.dll` as its EFM. Its numbers are made-up test values |
 | `examples/probe/mod/Missions` | Probe missions made by script for probe recording in DCS 2.9.33.31054, each as a `.miz` and its unpacked source in `src/` (`mise run probe-mod` leaves `src/` out of the staged mod): `t6-probe-hot` (hot start), `t7-probe-cold` (cold start) and `t7-probe-air` (air start at 500 m, 30 m/s, heading 090). One `efm-probe` near Kutaisi, Caucasus. Each `options` file is a placeholder that holds only a player name and the format: [unverified] minimal options file; not yet loaded in DCS. Rebuild a `.miz` from its folder with `zip -r -X <name>.miz mission options theatre warehouses l10n` |
