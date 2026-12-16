@@ -135,7 +135,7 @@ fn a_replayed_log_logs_the_same_calls() {
     let (a, b) = (calls(&original), calls(&replayed));
     assert_eq!(
         a.iter().filter(|l| l.contains(",ed_fm_simulate,")).count(),
-        SPAWNS.len() * FRAMES
+        SPAWNS.len() * (FRAMES + 1)
     );
     for e in [
         "ed_fm_cold_start",

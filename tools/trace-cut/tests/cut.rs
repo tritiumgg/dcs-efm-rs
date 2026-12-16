@@ -73,6 +73,8 @@ const FRAMES: u64 = 20;
 const KEEP: u64 = 5;
 /// Frames, counted from each spawn's configure, in which a command is sent.
 const COMMAND_AT: [u64; 3] = [2, 9, 15];
+/// Commands `FakeDcs::spawn` sends, as DCS does.
+const SPAWN_COMMANDS: usize = 6;
 
 /// A cold and a hot spawn of `FRAMES` frames each, with commands at `COMMAND_AT`,
 /// and one line of each other kind after the first spawn.
@@ -82,8 +84,9 @@ fn original_log() -> String {
     let mut dcs = FakeDcs::new(&HOST);
     let snap = DcsSnapshot::AT_REST;
     for (k, kind) in [StartKind::Cold, StartKind::Hot].into_iter().enumerate() {
+        // The spawn runs frame 0.
         dcs.spawn(&install, kind, &snap, 100.0);
-        for i in 0..FRAMES {
+        for i in 1..FRAMES {
             if COMMAND_AT.contains(&i) {
                 dcs.command(2001, i as f32 / 10.0);
             }
@@ -136,7 +139,8 @@ fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
         }
     }
     assert_eq!(configure.len(), 2);
-    assert_eq!(command.len(), 2 * COMMAND_AT.len());
+    // Each spawn frame holds the spawn's commands too.
+    assert_eq!(command.len(), 2 * (COMMAND_AT.len() + 1));
     let always: Vec<&str> = efm_probe::ALWAYS.iter().map(|e| e.name()).collect();
     let expected: Vec<&str> = log
         .lines()
@@ -229,10 +233,11 @@ fn ranges_keep_their_frames_and_replace_the_command_frames() {
     let kept: Vec<&str> = c.text.lines().collect();
     assert_eq!(kept, expected);
     assert_eq!(c.command_frames, 3);
-    // The commands kept: frame 2 of each spawn (in a configure window) and frame 9.
+    // The commands kept: the spawn's and frame 2's in each spawn (in a configure
+    // window), and frame 9's.
     let commands = |t: &str| t.matches(",ed_fm_set_command,").count();
-    assert_eq!(commands(&log), 2 * COMMAND_AT.len());
-    assert_eq!(commands(&c.text), 3);
+    assert_eq!(commands(&log), 2 * (COMMAND_AT.len() + SPAWN_COMMANDS));
+    assert_eq!(commands(&c.text), 2 * (SPAWN_COMMANDS + 1) + 1);
     let simulates = |t: &str| t.matches(",ed_fm_simulate,dt=").count();
     assert_eq!(simulates(&c.text), 2 * KEEP as usize + 3);
 

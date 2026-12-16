@@ -2,14 +2,20 @@
 //! DCS does. Scripted only; [`crate::replay`] replays a probe log on the same entry
 //! points.
 //!
-//! The call orders follow probe runs [seen in DCS]. `FakeDcs` allocates nothing after
-//! [`FakeDcs::spawn`]'s `ed_fm_configure`, so it can run under a counting allocator.
+//! The call orders, parameter ids, commands and buffer sizes follow the probe traces
+//! of DCS 2.9.33 in `fixtures/dcs-2.9.33.31054/` (`cold.log`, `hot.log`, `air.log`)
+//! [seen in DCS 2.9.33]. `FakeDcs` allocates nothing after [`FakeDcs::spawn`]'s
+//! `ed_fm_configure`, so it can run under a counting allocator.
 
 #![allow(unsafe_code)]
 
 use core::ffi::CStr;
+use core::ptr::null_mut;
 
-use crate::abi::{EdDrawArgument, EdFmSimulationEvent, EdFmSuspensionInfo};
+use crate::abi::{
+    AtmoCloudsAndPrecipitation, EdFmSimulationEvent, EdFmSuspensionInfo, LerxVortex,
+    WindVectorField, WndvfSpace,
+};
 use crate::efm::Efm;
 use crate::host::Host;
 use crate::types::StartKind;
@@ -33,6 +39,8 @@ pub struct DcsSnapshot {
     pub body_angles: [f64; 5],
     /// `ed_fm_set_atmosphere`: h, t, a, ro, p, wind.
     pub atmosphere: (f64, f64, f64, f64, f64, [f64; 3]),
+    /// `ed_fm_set_clouds_density`: density, precipitation; negative is invalid.
+    pub clouds: (f32, f32),
     /// Suspension posts reported per frame.
     pub posts: [EdFmSuspensionInfo; 4],
     /// Number of posts DCS reports.
@@ -50,6 +58,7 @@ impl DcsSnapshot {
         body: [[0.0; 3]; 5],
         body_angles: [0.0; 5],
         atmosphere: (0.0, 288.15, 340.294, 1.225, 101_325.0, [0.0; 3]),
+        clouds: (0.0, -1.0),
         posts: [EdFmSuspensionInfo {
             acting_force: [0.0; 3],
             acting_force_point: [0.0; 3],
@@ -78,26 +87,80 @@ pub struct FrameOut {
     pub events: usize,
 }
 
+/// The `dt` of the spawn frame's `ed_fm_simulate`: DCS's step [seen in DCS 2.9.33].
+pub const SPAWN_DT: f64 = 0.006;
+
+/// Draw arguments DCS passes to `ed_fm_set_draw_args_v2` [seen in DCS 2.9.33].
+pub const DRAW_ARGS: usize = 1024;
+
+/// Parameter ids DCS reads after the first `ed_fm_set_draw_args_v2` of a spawn, and
+/// after the one in each frame, following [`FRAME_DRAW_HEAD`] [seen in DCS 2.9.33].
+const DRAW_PARAMS: [u32; 30] = [
+    10005, 10004, 10006, 10007, 10008, 103, 203, 101, 201, 114, 214, 112, 212, 2132, 109, 110, 124,
+    8, 2127, 2123, 2128, 2124, 2129, 2130, 2125, 2126, 2136, 2137, 2134, 2135,
+];
+/// Read after the second `ed_fm_set_draw_args_v2` of a spawn [seen in DCS 2.9.33].
+const SPAWN_DRAW2_PARAMS: [u32; 4] = [103, 203, 103, 203];
+/// The stick-force ids DCS reads around each spawn command [seen in DCS 2.9.33].
+const STICK_PARAMS: [u32; 12] = [
+    2127, 2123, 2128, 2124, 2129, 2130, 2125, 2126, 2134, 2135, 2136, 2137,
+];
+/// Read after the spawn commands, before the spawn frame's `ed_fm_enable_debug_info`
+/// [seen in DCS 2.9.33].
+const SPAWN_TAIL_PARAMS: [u32; 2] = [8, 108];
+/// The commands DCS sends in the spawn frame, in order [seen in DCS 2.9.33]. After
+/// each of the first two, DCS reads [`STICK_PARAMS`].
+const SPAWN_COMMANDS: [(i32, f32); 6] = [
+    (1609, 1.0),
+    (1609, 0.0),
+    (2035, 0.0),
+    (2659, 1.0),
+    (2035, 0.0),
+    (2659, 1.0),
+];
+/// Read before the first post's `ed_fm_suspension_feedback` [seen in DCS 2.9.33].
+const ANTI_SKID: u32 = 2122;
+/// Offsets in a suspension block read before each post's feedback: relative brake
+/// moment, gear post state, wheel yaw, wheel self attitude [seen in DCS 2.9.33].
+const POST_PARAMS: [u32; 4] = [0, 1, 4, 5];
+/// Read after `ed_fm_get_shake_amplitude` [seen in DCS 2.9.33].
+const SHAKE_PARAMS: [u32; 3] = [100, 2131, 2102];
+/// Read after the frame's `ed_fm_set_draw_args_v2`, before [`DRAW_PARAMS`]
+/// [seen in DCS 2.9.33].
+const FRAME_DRAW_HEAD: [u32; 2] = [203, 103];
+/// Read after [`DRAW_PARAMS`] in a frame [seen in DCS 2.9.33].
+const FRAME_DRAW_TAIL: [u32; 2] = [8, 108];
+/// Read after [`FRAME_DRAW_TAIL`] in a frame of a cold or hot start, not of an air
+/// start [seen in DCS 2.9.33]. Whether DCS keys this on the start kind or on ground
+/// contact is [unverified].
+const GROUND_TAIL: [u32; 3] = [105, 205, 11];
+/// LERX vortex indices DCS asks for each frame, though each answer is false
+/// [seen in DCS 2.9.33].
+const LERX: u32 = 3;
+
 /// A scripted DCS.
 pub struct FakeDcs<'h, T: Efm> {
     host: &'h Host<T>,
-    draw_args: [EdDrawArgument; 1106],
-    /// Parameter ids read per frame.
-    pub params: &'static [u32],
+    draw_args: [f32; DRAW_ARGS],
+    air_start: bool,
+    /// `ed_fm_configure`'s `cfg_path`. DCS passes an empty string for the probe
+    /// vehicle [seen in DCS 2.9.33], the default.
+    pub cfg_path: &'static CStr,
+    /// Whether DCS reads parameters through `ed_fm_get_param`; true by default.
+    pub read_params: bool,
     /// Loop guard: the most `true` answers DCS takes from one loop in a frame.
     pub loop_limit: usize,
 }
-
-/// Rotor speed ids DCS reads at the briefing screen [seen in DCS].
-const BRIEFING_PARAMS: [u32; 3] = [8, 103, 203];
 
 impl<'h, T: Efm> FakeDcs<'h, T> {
     /// A fake DCS around `host`.
     pub fn new(host: &'h Host<T>) -> Self {
         Self {
             host,
-            draw_args: [EdDrawArgument { f: 0.0 }; 1106],
-            params: &BRIEFING_PARAMS,
+            draw_args: [0.0; DRAW_ARGS],
+            air_start: false,
+            cfg_path: c"",
+            read_params: true,
             loop_limit: 1000,
         }
     }
@@ -107,10 +170,20 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         self.host
     }
 
-    /// Spawns the aircraft in the load and start order seen in probe runs
-    /// [seen in DCS]: install path,
-    /// configure, flags, fuel, change mass, properties, state, start (then
-    /// `make_balance` for an air start), draw args and the briefing-screen params.
+    fn params(&self, ids: &[u32]) {
+        if self.read_params {
+            for &id in ids {
+                self.host.ed_fm_get_param(id);
+            }
+        }
+    }
+
+    /// Spawns the aircraft and runs the spawn frame, in the order seen in DCS 2.9.33:
+    /// install path, configure, flags, fuel, change mass, flags, the `livery`
+    /// property, state, clouds and wind field, start (then `make_balance` for an air
+    /// start), draw args and parameters, the cockpit draw args, the spawn commands,
+    /// state again and the first `ed_fm_simulate` with [`SPAWN_DT`]. That frame reads
+    /// no loads.
     /// Returns `make_balance`'s answer and the 15 values, for an air start.
     pub fn spawn(
         &mut self,
@@ -120,10 +193,11 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         fuel: f64,
     ) -> Option<(bool, [f64; 15])> {
         let h = self.host;
+        self.air_start = kind == StartKind::HotInAir;
         // SAFETY: every pointer below is null or points to a live local.
         unsafe {
             h.ed_fm_set_plugin_data_install_path(install_path.as_ptr());
-            h.ed_fm_configure(c"test.cfg".as_ptr());
+            h.ed_fm_configure(self.cfg_path.as_ptr());
         }
         h.ed_fm_unlimited_fuel(0);
         h.ed_fm_set_immortal(0);
@@ -133,10 +207,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         h.ed_fm_set_immortal(0);
         h.ed_fm_unlimited_fuel(0);
         // SAFETY: as above.
-        unsafe {
-            h.ed_fm_set_property_string(c"livery".as_ptr(), c"test".as_ptr());
-            h.ed_fm_set_property_numeric(c"test_value".as_ptr(), 1.0);
-        }
+        unsafe { h.ed_fm_set_property_numeric(c"livery".as_ptr(), 0.0) };
         self.state(snap);
         let balance = match kind {
             StartKind::Cold => {
@@ -163,9 +234,21 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
             }
         };
         self.draw();
-        for &id in self.params {
-            h.ed_fm_get_param(id);
+        self.params(&DRAW_PARAMS);
+        self.draw();
+        self.params(&SPAWN_DRAW2_PARAMS);
+        // The cockpit's call comes from a second thread, with no array [seen in DCS
+        // 2.9.33].
+        // SAFETY: a null array with size 0.
+        unsafe { h.ed_fm_set_fc3_cockpit_draw_args_v2(null_mut(), 0) };
+        for (i, &(id, value)) in SPAWN_COMMANDS.iter().enumerate() {
+            h.ed_fm_set_command(id, value);
+            if i < 2 {
+                self.params(&STICK_PARAMS);
+            }
         }
+        self.params(&SPAWN_TAIL_PARAMS);
+        self.end_frame(snap, SPAWN_DT);
         balance
     }
 
@@ -189,6 +272,31 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         );
         let (ah, at, aa, ar, ap, aw) = s.atmosphere;
         h.ed_fm_set_atmosphere(ah, at, aa, ar, ap, aw[0], aw[1], aw[2]);
+        let clouds = AtmoCloudsAndPrecipitation {
+            density: s.clouds.0,
+            precipitation: s.clouds.1,
+        };
+        // DCS asks for no wind points, in body space, with 48-byte points
+        // [seen in DCS 2.9.33].
+        let mut wind = WindVectorField {
+            field: null_mut(),
+            field_points_count: 0,
+            field_point_size_in_bytes: 48,
+            space: WndvfSpace::IN_BODY_SPACE,
+        };
+        // SAFETY: both point to live locals.
+        unsafe {
+            h.ed_fm_set_clouds_density(&clouds);
+            h.ed_fm_wind_vector_field_update_request(&mut wind);
+        }
+        h.ed_fm_wind_vector_field_done();
+    }
+
+    /// `ed_fm_enable_debug_info`, the state, and `ed_fm_simulate(dt)`.
+    fn end_frame(&self, snap: &DcsSnapshot, dt: f64) {
+        self.host.ed_fm_enable_debug_info();
+        self.state(snap);
+        self.host.ed_fm_simulate(dt);
     }
 
     fn draw(&mut self) {
@@ -196,7 +304,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         // SAFETY: the array is live and `len` long.
         unsafe {
             self.host
-                .ed_fm_set_draw_args(self.draw_args.as_mut_ptr(), len)
+                .ed_fm_set_draw_args_v2(self.draw_args.as_mut_ptr(), len)
         };
     }
 
@@ -219,31 +327,24 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         }
     }
 
-    /// One frame in the per-frame order seen in probe runs [seen in DCS], ending
-    /// with `ed_fm_simulate(dt)`. The loads it returns are the previous step's, read
-    /// before this step [seen in DCS].
-    pub fn frame(&mut self, snap: &DcsSnapshot, dt: f64) -> FrameOut {
+    /// The loads, then each component loop, in DCS's order [seen in DCS 2.9.33].
+    fn loads(&self) -> ([f64; 6], [f64; 3]) {
         let h = self.host;
-        let mut out = FrameOut::default();
-        self.change_mass_loop(&mut out);
-        for &id in self.params {
-            h.ed_fm_get_param(id);
-        }
-        for (i, post) in snap.posts[..snap.post_count].iter().enumerate() {
-            // SAFETY: `post` is live for the call.
-            unsafe { h.ed_fm_suspension_feedback(i as i32, post) };
-        }
         let mut f = [0.0f64; 6];
         let mut m = [0.0f64; 3];
+        let mut g = [0.0f64; 6];
         let mut c = [0.0f64; 6];
         {
             let fp: [*mut f64; 6] = core::array::from_fn(|i| &raw mut f[i]);
             let mp: [*mut f64; 3] = core::array::from_fn(|i| &raw mut m[i]);
+            let gp: [*mut f64; 6] = core::array::from_fn(|i| &raw mut g[i]);
             let cp: [*mut f64; 6] = core::array::from_fn(|i| &raw mut c[i]);
             // SAFETY: every pointer points into a local array, live for the call.
             unsafe {
                 h.ed_fm_add_local_force(fp[0], fp[1], fp[2], fp[3], fp[4], fp[5]);
                 h.ed_fm_add_local_moment(mp[0], mp[1], mp[2]);
+                h.ed_fm_add_global_force(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5]);
+                h.ed_fm_add_global_moment(gp[0], gp[1], gp[2]);
                 for _ in 0..self.loop_limit {
                     if !h.ed_fm_add_local_force_component(cp[0], cp[1], cp[2], cp[3], cp[4], cp[5])
                     {
@@ -255,11 +356,45 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
                         break;
                     }
                 }
+                for _ in 0..self.loop_limit {
+                    if !h.ed_fm_add_global_force_component(cp[0], cp[1], cp[2], cp[3], cp[4], cp[5])
+                    {
+                        break;
+                    }
+                }
+                for _ in 0..self.loop_limit {
+                    if !h.ed_fm_add_global_moment_component(cp[0], cp[1], cp[2]) {
+                        break;
+                    }
+                }
             }
         }
+        (f, m)
+    }
+
+    /// One frame after the spawn frame, in the per-frame order seen in DCS 2.9.33,
+    /// ending with `ed_fm_simulate(dt)`. The loads it returns are the previous
+    /// step's, read before this step [seen in DCS 2.9.33].
+    pub fn frame(&mut self, snap: &DcsSnapshot, dt: f64) -> FrameOut {
+        let h = self.host;
+        let mut out = FrameOut::default();
+        self.change_mass_loop(&mut out);
+        self.params(&[ANTI_SKID]);
+        for (i, post) in snap.posts[..snap.post_count].iter().enumerate() {
+            if self.read_params {
+                let base = 2001 + 10 * i as u32;
+                for off in POST_PARAMS {
+                    h.ed_fm_get_param(base + off);
+                }
+            }
+            // SAFETY: `post` is live for the call.
+            unsafe { h.ed_fm_suspension_feedback(i as i32, post) };
+        }
+        let (f, m) = self.loads();
         out.force = f;
         out.moment = m;
         out.shake = h.ed_fm_get_shake_amplitude();
+        self.params(&SHAKE_PARAMS);
         for _ in 0..self.loop_limit {
             let mut ev = EdFmSimulationEvent::ZERO;
             // SAFETY: `ev` is live for the call.
@@ -268,12 +403,28 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
             }
             out.events += 1;
         }
+        for idx in 0..LERX {
+            // ED's header defaults for `LERX_vortex` [ED header].
+            let mut v = LerxVortex {
+                opacity: 1.0,
+                explosion_start: 1.0,
+                spline: null_mut(),
+                spline_points_count: 0,
+                spline_point_size_in_bytes: 32,
+                version: 0,
+            };
+            h.ed_fm_LERX_vortex_update(idx, &mut v);
+        }
         h.ed_fm_get_internal_fuel();
         h.ed_fm_get_external_fuel();
         self.draw();
-        h.ed_fm_enable_debug_info();
-        self.state(snap);
-        h.ed_fm_simulate(dt);
+        self.params(&FRAME_DRAW_HEAD);
+        self.params(&DRAW_PARAMS);
+        self.params(&FRAME_DRAW_TAIL);
+        if !self.air_start {
+            self.params(&GROUND_TAIL);
+        }
+        self.end_frame(snap, dt);
         out
     }
 
@@ -287,9 +438,9 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         self.host.ed_fm_release();
     }
 
-    /// Draw argument `i` as the aircraft last wrote it through `ed_fm_set_draw_args`.
+    /// Draw argument `i` as the aircraft last wrote it through
+    /// `ed_fm_set_draw_args_v2`.
     pub fn draw_arg(&self, i: usize) -> Option<f32> {
-        // SAFETY: every bit pattern of the union's first 4 bytes is a valid `f32`.
-        self.draw_args.get(i).map(|a| unsafe { a.f })
+        self.draw_args.get(i).copied()
     }
 }

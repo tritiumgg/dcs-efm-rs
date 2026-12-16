@@ -510,14 +510,16 @@ fn fake_dcs_runs_a_hot_spawn_and_frames() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     take();
     let mut dcs = FakeDcs::new(&HOST);
+    dcs.cfg_path = c"test.cfg";
     assert!(
         dcs.spawn(c"C:\\Mods\\T", StartKind::Hot, &DcsSnapshot::AT_REST, 100.0)
             .is_none()
     );
     let first = dcs.frame(&DcsSnapshot::AT_REST, 0.006);
-    // The two mass changes went out at spawn; the first frame reads zero loads.
+    // The two mass changes went out at spawn. The spawn frame ended with the first
+    // simulate, so the first frame after it reads that step's loads.
     assert_eq!(first.mass_change_count, 0);
-    assert_eq!(first.force, [0.0; 6]);
+    assert_eq!(first.force[..3], [100.0, 300.0, 200.0]);
     let second = dcs.frame(&DcsSnapshot::AT_REST, 0.006);
     assert_eq!(second.force[..3], [100.0, 300.0, 200.0]);
     assert_eq!(second.shake, 0.25);

@@ -77,7 +77,8 @@ fn a_spawn_and_1000_frames_allocate_nothing_after_configure() {
     }
     COUNTING.with(|c| c.set(false));
     assert_eq!(COUNT.with(Cell::get), 0);
-    assert_eq!(changes, 999 * 2);
+    // The spawn frame's simulate queued two changes, so every frame takes two.
+    assert_eq!(changes, 1000 * 2);
 }
 
 #[test]

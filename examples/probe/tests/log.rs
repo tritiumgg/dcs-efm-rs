@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::ffi::CString;
 use std::time::{Duration, Instant};
 
+use dcs_efm::abi::EdDrawArgument;
 use dcs_efm::fake::{DcsSnapshot, FakeDcs};
 use dcs_efm::{Host, StartKind};
 use efm_probe::Probe;
@@ -63,9 +64,18 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     HOST.ed_fm_get_param(8);
 
     let mut dcs = FakeDcs::new(&HOST);
+    dcs.cfg_path = c"test.cfg";
     let mut snap = DcsSnapshot::AT_REST;
     snap.world[1] = [0.1, -1e-7, 518.909973];
     dcs.spawn(&install_c, StartKind::Hot, &snap, 100.0);
+    // DCS 2.9.33 sends neither of these to the probe vehicle, so `FakeDcs` does not
+    // either; the probe still logs them.
+    let mut draw = [EdDrawArgument { f: 0.0 }; 1106];
+    // SAFETY: the strings are NUL-terminated and the array is live and 1106 long.
+    unsafe {
+        HOST.ed_fm_set_property_string(c"livery".as_ptr(), c"test".as_ptr());
+        HOST.ed_fm_set_draw_args(draw.as_mut_ptr(), draw.len());
+    }
 
     COUNTING.with(|c| c.set(true));
     for i in 0..200 {
@@ -118,7 +128,8 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
         .iter()
         .filter(|l| l.contains(",ed_fm_simulate,"))
         .count();
-    assert_eq!(simulates, 201);
+    // 200 frames, the spawn frame and the frame that ends the pause.
+    assert_eq!(simulates, 202);
     // The pause frame wrote the cap, then one S line for the rest.
     let s = lines.iter().find(|l| l.starts_with("S,")).unwrap();
     let skipped: u64 = field(s, "skipped").unwrap().parse().unwrap();
@@ -128,7 +139,7 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
             .iter()
             .filter(|l| l.contains(",ed_fm_set_command,"))
             .count(),
-        200
+        200 + 6
     );
     // seq counts every call with no gap up to the pause.
     for (i, l) in calls.iter().take(1_000).enumerate() {
@@ -166,8 +177,10 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     assert!(param.ends_with(",|,ret=0.0"), "{param}");
 
     let k = lines.iter().rev().find(|l| l.starts_with("K,")).unwrap();
-    assert!(k.contains("ed_fm_simulate=201"), "{k}");
-    assert!(k.contains("ed_fm_get_param=6604"), "{k}");
+    assert!(k.contains("ed_fm_simulate=202"), "{k}");
+    // 1 before configure, 60 in the spawn frame, 57 in each of 200 frames with four
+    // posts, and 6,000 in the pause.
+    assert!(k.contains("ed_fm_get_param=17461"), "{k}");
     assert!(k.contains("ed_fm_release=1"), "{k}");
     assert!(!text.contains("\nX,"));
 }

@@ -75,7 +75,7 @@ fn a_panic_poisons_then_the_next_simulate_restarts_once() {
     let _g = quiet();
     let host: &'static Host<Fragile> = Box::leak(Box::new(Host::new()));
     let mut dcs = FakeDcs::new(host);
-    dcs.params = &[];
+    dcs.read_params = false;
     let before = CONFIGURES.load(Ordering::SeqCst);
     dcs.spawn(c"C:\\Mods\\T", StartKind::Hot, &DcsSnapshot::AT_REST, 0.0);
     dcs.frame(&DcsSnapshot::AT_REST, 0.006);
@@ -113,7 +113,7 @@ fn a_panic_in_the_restart_leaves_no_instance_until_configure() {
     let _g = quiet();
     let host: &'static Host<Fragile> = Box::leak(Box::new(Host::new()));
     let mut dcs = FakeDcs::new(host);
-    dcs.params = &[];
+    dcs.read_params = false;
     dcs.spawn(c"C:\\Mods\\T", StartKind::Cold, &DcsSnapshot::AT_REST, 0.0);
     PANIC_IN_SIMULATE.store(true, Ordering::SeqCst);
     host.ed_fm_simulate(0.006);
