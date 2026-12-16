@@ -41,6 +41,7 @@ run_windows = [
 [tasks.probe-mod]
 description = "Stage the probe mod with the probe DLL in target/probe-mod and syntax-check its Lua"
 depends = ["probe-dll"]
+# POSIX shell only (macOS, Linux); there is no run_windows.
 # PROBE_MOD_SRC overrides the mod folder, so a broken copy can be checked.
 run = '''
 set -eu
@@ -51,11 +52,8 @@ rm -rf "$out"
 mkdir -p "$out/bin"
 cp -R "$src"/. "$out"/
 cp target/x86_64-pc-windows-msvc/release/efm_probe.dll "$out/bin/"
-n=0
-for f in $(find "$out" -name '*.lua' | sort); do
-  luac -p "$f"
-  n=$((n + 1))
-done
+find "$out" -name '*.lua' -exec luac -p {} +
+n=$(find "$out" -name '*.lua' | wc -l | tr -d ' ')
 [ "$n" -gt 0 ] || { echo "probe-mod: no Lua files in $src" >&2; exit 1; }
 echo "probe-mod: $n Lua files pass luac -p; staged in $out"
 '''

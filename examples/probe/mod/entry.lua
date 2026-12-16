@@ -2,8 +2,7 @@
 -- DCS's calls to an EFM can be recorded. It is not an aircraft: its values are made-up
 -- test values.
 --
--- The format follows ED's own entry.lua files in the DCS install [read from ED's files;
--- not yet loaded in DCS].
+-- The format follows ED's own entry.lua files in the DCS install (read from ED's files) [unverified].
 
 local self_ID = "EFM Probe by tritiumgg"
 
@@ -32,6 +31,8 @@ declare_plugin(self_ID,
 })
 
 dofile(current_mod_path .. "/probe_vehicle.lua")
+PROBE_FM[1] = self_ID
+PROBE_FM[2] = "efm_probe"
 
 -- make_flyable(type name, cockpit scripts folder, {plugin id, EFM DLL name, ...},
 -- radio menu): the third argument names efm_probe as the vehicle's EFM.

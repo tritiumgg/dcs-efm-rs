@@ -1,7 +1,6 @@
 -- The probe vehicle: a placeholder helicopter drawn with a stock DCS shape. Every
 -- number here is a made-up round test value, not data of any aircraft. The field
--- names follow ED's own aircraft definitions in the DCS install [read from ED's files;
--- not yet loaded in DCS].
+-- names follow ED's own aircraft definitions in the DCS install (read from ED's files) [unverified].
 
 -- Stock shape in DCS's shared shapes folder; no model ships with this mod.
 local SHAPE = "uh-60a" -- a stock shape name; its digits are part of the name, not a test value
@@ -30,11 +29,10 @@ local function probe_wheel(arg_post, arg_amortizer)
 	}
 end
 
--- The EFM table make_flyable takes: {plugin id, DLL name, ...}.
+-- The EFM table make_flyable takes. entry.lua adds its first two items, the
+-- plugin id and the DLL name, as ED's entry.lua files do.
 PROBE_FM =
 {
-	"EFM Probe by tritiumgg",
-	"efm_probe",
 	center_of_mass    = {0.0, 0.0, 0.0}, -- test value, m
 	moment_of_inertia = {2000.0, 10000.0, 10000.0, 0.0}, -- test value, kg m^2: Ixx, Iyy, Izz, Ixy
 	suspension        =
@@ -61,11 +59,11 @@ local probe =
 			life     = 10, -- test value
 			vis      = 3, -- test value
 			desrt    = "uh-60a-oblomok", -- the stock wreck shape name; not a test value
-			fire     = {300, 2}, -- test value: seconds, metres
+			fire     = {300, 2}, -- test value: seconds, meters
 		},
 	},
 
-	mapclasskey = "P0091000021", -- test value: the map symbol ED's helicopters use
+	mapclasskey = "P0091000021", -- ED's map symbol for helicopters; not a test value
 	attribute   = {wsType_Air, wsType_Helicopter, wsType_Battleplane, WSTYPE_PLACEHOLDER, "Transport helicopters"},
 	Categories  = {},
 

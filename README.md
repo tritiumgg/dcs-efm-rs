@@ -13,12 +13,12 @@ It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex dig
 
 ## Build
 
-`rust-toolchain.toml` pins Rust; `mise.toml` pins `cargo-xwin` and holds the tasks. Run `mise install`, then:
+`rust-toolchain.toml` pins Rust; `mise.toml` pins `cargo-xwin` and Lua 5.1.5 and holds the tasks. Run `mise install`, then:
 
 - `mise run test`: the workspace tests.
 - `mise run lint`: format check and clippy.
 - `mise run probe-dll`: cross-builds `target/x86_64-pc-windows-msvc/release/efm_probe.dll` with the C runtime linked statically, then runs `dll-check` on it.
-- `mise run probe-mod`: runs `probe-dll`, stages `examples/probe/mod` with the DLL in `target/probe-mod/`, and runs Lua 5.1's `luac -p` on every `.lua` file. Copy `target/probe-mod/` to `<DCS user folder>\Mods\aircraft\efm-probe` to fly it.
+- `mise run probe-mod`: runs `probe-dll`, stages `examples/probe/mod` with the DLL in `target/probe-mod/`, and runs Lua 5.1's `luac -p` on every `.lua` file. It runs on macOS and Linux only. To fly the probe, copy `target/probe-mod/` to `<DCS user folder>\Mods\aircraft\efm-probe` [unverified: the deploy is untested].
 
 ## License
 
