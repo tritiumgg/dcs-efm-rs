@@ -241,8 +241,9 @@ impl WorldState {
 
 /// `ed_fm_set_current_state_body_axis`, in body axes.
 ///
-/// DCS's yaw, pitch and roll are not given here: use [`WorldState::euler`]. The raw
-/// values stay in the trace.
+/// DCS's yaw, pitch and roll are not given here: use [`WorldState::euler`]. They
+/// equal its angles with DCS yaw = -heading [seen in DCS 2.9.33:
+/// `fixtures/dcs-2.9.33.31054/cold.log`, `hot.log`]. The raw values stay in the trace.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BodyState {
     /// Velocity, m/s.
@@ -255,9 +256,15 @@ pub struct BodyState {
     pub rate: Vec3,
     /// Angular acceleration, rad/s2.
     pub angular_accel: Vec3,
-    /// Angle of attack as DCS gives it, rad (sign [unverified]).
+    /// Angle of attack as DCS gives it, rad: `atan2(w, u)` of the body velocity,
+    /// positive with the airflow from below [seen in DCS 2.9.33:
+    /// `fixtures/dcs-2.9.33.31054/cold.log`, `air.log`]. Below about 1 m/s it does not
+    /// follow the velocity [seen in DCS 2.9.33: `cold.log`].
     pub aoa: f64,
-    /// Angle of sideslip as DCS gives it, rad (sign [unverified]).
+    /// Angle of sideslip as DCS gives it, rad: `asin(v / |V|)` of the body velocity,
+    /// positive with the airflow from the right [seen in DCS 2.9.33:
+    /// `fixtures/dcs-2.9.33.31054/cold.log`]. Below about 1 m/s it does not follow the
+    /// velocity [seen in DCS 2.9.33: `cold.log`].
     pub aos: f64,
 }
 
@@ -312,13 +319,39 @@ pub struct Clouds {
     pub precipitation: Option<f32>,
 }
 
-/// `ed_fm_set_command`. No sign change: axis signs belong to the host.
+/// `ed_fm_set_command`, with DCS's id and value unchanged: an axis value reaches
+/// the aircraft as the mission or input sent it [seen in DCS 2.9.33:
+/// `fixtures/dcs-2.9.33.31054/axis-commands.log`].
+///
+/// The axis meanings below come from scripted holds on DCS's stock aircraft (a
+/// stock-aircraft scripted check, DCS 2.9.33), read from their cockpit controls and
+/// their response. Keys arrive under their own ids with value 0; DCS does not map
+/// them onto axis ids [seen in DCS 2.9.33: `key-commands.log`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Command {
     /// Command id.
     pub id: i32,
     /// Value; -1..1 for axes [seen in DCS].
     pub value: f32,
+}
+
+impl Command {
+    /// Cyclic pitch axis (`iCommandPlanePitch`): positive is cyclic aft, nose up
+    /// [seen in DCS 2.9.33, stock-aircraft scripted check].
+    pub const PITCH: i32 = 2001;
+    /// Cyclic roll axis (`iCommandPlaneRoll`): positive is cyclic right
+    /// [seen in DCS 2.9.33, stock-aircraft scripted check].
+    pub const ROLL: i32 = 2002;
+    /// Pedal axis (`iCommandPlaneRudder`): positive is right pedal
+    /// [seen in DCS 2.9.33, stock-aircraft scripted check].
+    pub const RUDDER: i32 = 2003;
+    /// Throttle axis (`iCommandPlaneThrustCommon`): positive is toward idle; -1 is
+    /// full throttle, +1 idle [seen in DCS 2.9.33, stock-aircraft scripted check].
+    pub const THROTTLE: i32 = 2004;
+    /// Collective axis (`iCommandPlaneCollective`): positive is collective down;
+    /// -1 is full up, +1 full down [seen in DCS 2.9.33, stock-aircraft scripted
+    /// check].
+    pub const COLLECTIVE: i32 = 2087;
 }
 
 /// Loads returned from [`Efm::simulate`](crate::Efm::simulate), body axes.
@@ -352,9 +385,13 @@ pub struct MassChange {
 
 /// `ed_fm_make_balance`, in and out, NED.
 ///
-/// DCS's yaw is taken as a right-hand turn about its up axis, so `yaw` here (a
-/// heading) is DCS's negated; pitch and roll pass unchanged. Pitch is [seen in DCS];
-/// roll and yaw signs are [unverified].
+/// DCS's yaw is a right-hand turn about its up axis, so `yaw` here (a heading) is
+/// DCS's negated; pitch and roll pass unchanged. The input angles equal the Euler
+/// angles of the next `ed_fm_set_current_state` quaternion [seen in DCS 2.9.33:
+/// `fixtures/dcs-2.9.33.31054/air.log`], but only yaw is nonzero there. Pitch is
+/// [seen in DCS]. The body-axis call's pitch and roll match the quaternion's with
+/// both signs [seen in DCS 2.9.33: `cold.log`]; that `make_balance` uses the same
+/// roll sign is [unverified].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BalanceState {
     /// Acceleration, m/s2.

@@ -53,8 +53,9 @@ pub const fn inertia_to_dcs(i: Vec3) -> [f64; 3] {
     [i.x, i.z, i.y]
 }
 
-/// Converts DCS's yaw angle to an aerospace heading. DCS yaw is taken as a
-/// right-hand turn about DCS's up axis, so heading = -yaw [unverified].
+/// Converts DCS's yaw angle to an aerospace heading. DCS yaw is a right-hand turn
+/// about DCS's up axis, so heading = -yaw [seen in DCS 2.9.33:
+/// `fixtures/dcs-2.9.33.31054/air.log`, `cold.log`].
 #[inline]
 pub const fn heading_from_dcs_yaw(yaw: f64) -> f64 {
     -yaw
