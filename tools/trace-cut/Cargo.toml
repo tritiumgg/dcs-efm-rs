@@ -1,0 +1,17 @@
+[package]
+name = "trace-cut"
+description = "Cuts a probe log to a fixture that still replays"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The probe log parser lives in `dcs_efm::replay`, behind `test-support`.
+dcs-efm = { path = "../../crates/dcs-efm", features = ["test-support"] }
+# The probe's list of exports it always writes.
+efm-probe = { path = "../../examples/probe" }
+
+[lints]
+workspace = true

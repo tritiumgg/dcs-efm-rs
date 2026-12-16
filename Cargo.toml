@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/dcs-efm", "examples/probe", "tools/dll-check"]
+members = ["crates/dcs-efm", "examples/probe", "tools/dll-check", "tools/trace-cut"]
 
 [workspace.package]
 version = "0.1.0"

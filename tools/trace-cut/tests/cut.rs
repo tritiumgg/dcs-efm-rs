@@ -1,0 +1,216 @@
+//! A cut of a log that `FakeDcs` drives keeps what the crate documentation lists,
+//! drops the rest, and still replays.
+
+use std::collections::BTreeSet;
+use std::ffi::CString;
+use std::sync::Mutex;
+
+use dcs_efm::fake::{DcsSnapshot, FakeDcs};
+use dcs_efm::{CallRecord, DcsConfig, Efm, Export, Host, StartKind};
+use efm_probe::format::{self, Header, Stamp};
+use trace_cut::{Error, Options, cut};
+
+/// What a logging host has written, and its frame counter.
+struct Log {
+    text: String,
+    seq: u64,
+    frame: u64,
+}
+
+/// Logs every call in the probe's format with no sampling, as the probe does in its
+/// first frames, and an `H` line at each configure.
+macro_rules! logger {
+    ($ty:ident, $log:ident) => {
+        static $log: Mutex<Log> = Mutex::new(Log {
+            text: String::new(),
+            seq: 0,
+            frame: 0,
+        });
+
+        struct $ty;
+
+        impl Efm for $ty {
+            fn configure(cfg: &DcsConfig<'_>) -> Self {
+                let h = Header {
+                    probe: "test",
+                    dcs_efm: dcs_efm::VERSION,
+                    ed_header: dcs_efm::ED_HEADER_REVISION,
+                    install_path: cfg.install_path_c().map(|c| c.to_bytes()),
+                    cfg_path: cfg.cfg_path_c().map(|c| c.to_bytes()),
+                    pre_init: 0,
+                };
+                format::write_header(&mut $log.lock().unwrap().text, &h).unwrap();
+                $ty
+            }
+            fn trace(rec: &CallRecord<'_>) {
+                let mut l = $log.lock().unwrap();
+                l.seq += 1;
+                let stamp = Stamp {
+                    seq: l.seq,
+                    t_ns: l.seq * 1000,
+                    frame: l.frame,
+                    thread: 1,
+                };
+                if rec.export == Export::Simulate {
+                    l.frame += 1;
+                }
+                format::write_call(&mut l.text, stamp, rec).unwrap();
+            }
+        }
+    };
+}
+
+logger!(Original, ORIGINAL);
+logger!(Replayed, REPLAYED);
+
+static HOST: Host<Original> = Host::new();
+static REPLAY_HOST: Host<Replayed> = Host::new();
+
+/// The hosts and logs are shared, so tests that drive them run one at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+const FRAMES: u64 = 20;
+const KEEP: u64 = 5;
+/// Frames, counted from each spawn's configure, in which a command is sent.
+const COMMAND_AT: [u64; 3] = [2, 9, 15];
+
+/// A cold and a hot spawn of `FRAMES` frames each, with commands at `COMMAND_AT`,
+/// and one line of each other kind after the first spawn.
+fn original_log() -> String {
+    let _ = std::mem::take(&mut ORIGINAL.lock().unwrap().text);
+    let install = CString::new("/Mods/aircraft/Probe").unwrap();
+    let mut dcs = FakeDcs::new(&HOST);
+    let snap = DcsSnapshot::AT_REST;
+    for (k, kind) in [StartKind::Cold, StartKind::Hot].into_iter().enumerate() {
+        dcs.spawn(&install, kind, &snap, 100.0);
+        for i in 0..FRAMES {
+            if COMMAND_AT.contains(&i) {
+                dcs.command(2001, i as f32 / 10.0);
+            }
+            dcs.frame(&snap, 0.006);
+        }
+        dcs.release();
+        if k == 0 {
+            let mut l = ORIGINAL.lock().unwrap();
+            let f = l.frame;
+            l.text.push_str(&format!(
+                "K,1,{f},ed_fm_simulate={FRAMES}\nX,2,{f},dropped=3\n\
+                 S,3,{f},skipped=4\nP,4,{f},ed_fm_simulate,panics=1\n"
+            ));
+        }
+    }
+    std::mem::take(&mut ORIGINAL.lock().unwrap().text)
+}
+
+fn fields(line: &str) -> Vec<&str> {
+    line.split(',').collect()
+}
+
+/// A `C` line from its export on: what replay passes.
+fn call_part(line: &str) -> String {
+    fields(line)[5..].join(",")
+}
+
+#[test]
+fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let log = original_log();
+    let opts = Options {
+        frames: KEEP,
+        ..Options::default()
+    };
+    let c = cut(&log, opts).unwrap();
+
+    // The expected lines, found from the text alone.
+    let mut configure = Vec::new();
+    let mut command = BTreeSet::new();
+    for l in log.lines().filter(|l| l.starts_with("C,")) {
+        let f = fields(l);
+        let frame: u64 = f[3].parse().unwrap();
+        match f[5] {
+            "ed_fm_configure" => configure.push(frame),
+            "ed_fm_set_command" => {
+                command.insert(frame);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(configure.len(), 2);
+    assert_eq!(command.len(), 2 * COMMAND_AT.len());
+    let always: Vec<&str> = efm_probe::ALWAYS.iter().map(|e| e.name()).collect();
+    let expected: Vec<&str> = log
+        .lines()
+        .filter(|l| {
+            let f = fields(l);
+            if f[0] != "C" {
+                return true;
+            }
+            let frame: u64 = f[3].parse().unwrap();
+            always.contains(&f[5])
+                || configure.iter().any(|&s| (s..s + KEEP).contains(&frame))
+                || command.contains(&frame)
+        })
+        .collect();
+    let kept: Vec<&str> = c.text.lines().collect();
+    assert_eq!(kept.len(), expected.len());
+    for (k, e) in kept.iter().zip(&expected) {
+        assert_eq!(k, e);
+    }
+    assert_eq!((c.lines_in, c.lines_out), (log.lines().count(), kept.len()));
+    // Frames 9 and 15 of each spawn lie outside the window; frame 2 inside it.
+    assert_eq!(c.command_frames, 4);
+
+    // Every line kind stays; something was dropped.
+    for k in ["H,", "K,", "X,", "S,", "P,"] {
+        assert_eq!(
+            log.lines().filter(|l| l.starts_with(k)).count(),
+            kept.iter().filter(|l| l.starts_with(k)).count(),
+            "{k}"
+        );
+    }
+    assert!(kept.len() < log.lines().count());
+    // Frames outside the windows and without a command lose their calls.
+    let simulates = |t: &str| t.matches(",ed_fm_simulate,dt=").count();
+    assert_eq!(simulates(&log), 2 * FRAMES as usize);
+    assert_eq!(simulates(&c.text), 2 * (KEEP as usize + 2));
+
+    // The cut replays, with the same calls in the same order.
+    let _ = std::mem::take(&mut REPLAYED.lock().unwrap().text);
+    let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
+    let replayed = std::mem::take(&mut REPLAYED.lock().unwrap().text);
+    let calls = |t: &str| -> Vec<String> {
+        t.lines()
+            .filter(|l| l.starts_with("C,"))
+            .map(call_part)
+            .collect()
+    };
+    assert_eq!(n, calls(&c.text).len());
+    assert_eq!(calls(&replayed), calls(&c.text));
+}
+
+#[test]
+fn a_cut_over_the_byte_limit_fails_with_its_size() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let log = original_log();
+    let full = cut(&log, Options::default()).unwrap();
+    // 300 frames cover every frame of this short log.
+    assert!(full.text == log);
+    let opts = Options {
+        max_bytes: full.text.len() - 1,
+        ..Options::default()
+    };
+    let e = cut(&log, opts).unwrap_err();
+    assert!(matches!(e, Error::TooLarge { bytes, .. } if bytes == full.text.len()));
+    assert!(e.to_string().contains("over the limit"), "{e}");
+    let opts = Options {
+        max_bytes: full.text.len(),
+        ..Options::default()
+    };
+    assert!(cut(&log, opts).is_ok());
+}
+
+#[test]
+fn a_line_that_does_not_parse_fails_with_its_number() {
+    let e = cut("K,1,0,\nC,1,2\n", Options::default()).unwrap_err();
+    assert!(matches!(e, Error::Parse { line: 2, .. }), "{e:?}");
+}
