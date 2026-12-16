@@ -2,10 +2,10 @@
 -- number here is a made-up round test value, not data of any aircraft. The field
 -- names follow ED's own aircraft definitions in the DCS install (read from ED's files) [unverified].
 
--- Stock shape in DCS's shared shapes folder; no model ships with this mod.
+-- Stock shape in DCS's shared shapes folder; no model ships with this mod [unverified].
 local SHAPE = "uh-60a" -- a stock shape name; its digits are part of the name, not a test value
 
--- One wheel of the suspension table DCS passes to the EFM's ground model.
+-- One wheel of the suspension table DCS passes to the EFM's ground model [unverified].
 local function probe_wheel(arg_post, arg_amortizer)
 	return {
 		amortizer_min_length                 = 0.0, -- test value
@@ -63,7 +63,7 @@ local probe =
 		},
 	},
 
-	mapclasskey = "P0091000021", -- ED's map symbol for helicopters; not a test value
+	mapclasskey = "P0091000021", -- ED's map symbol for helicopters [unverified]; not a test value
 	attribute   = {wsType_Air, wsType_Helicopter, wsType_Battleplane, WSTYPE_PLACEHOLDER, "Transport helicopters"},
 	Categories  = {},
 

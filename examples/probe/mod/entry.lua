@@ -18,7 +18,7 @@ declare_plugin(self_ID,
 	state         = "installed",
 	info          = _("A placeholder helicopter that logs every call DCS makes to its EFM. Test values only; not an aircraft."),
 
-	-- Loads bin/efm_probe.dll.
+	-- Loads bin/efm_probe.dll [unverified].
 	binaries =
 	{
 		"efm_probe",
@@ -35,7 +35,7 @@ PROBE_FM[1] = self_ID
 PROBE_FM[2] = "efm_probe"
 
 -- make_flyable(type name, cockpit scripts folder, {plugin id, EFM DLL name, ...},
--- radio menu): the third argument names efm_probe as the vehicle's EFM.
+-- radio menu): the third argument names efm_probe as the vehicle's EFM [unverified].
 make_flyable("efm-probe", current_mod_path .. "/Cockpit/Scripts/", PROBE_FM, current_mod_path .. "/comm.lua")
 
 plugin_done()
