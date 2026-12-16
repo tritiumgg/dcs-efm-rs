@@ -519,7 +519,7 @@ fn fake_dcs_runs_a_hot_spawn_and_frames() {
     // The two mass changes went out at spawn. The spawn frame ended with the first
     // simulate, so the first frame after it reads that step's loads.
     assert_eq!(first.mass_change_count, 0);
-    assert_eq!(first.force[..3], [100.0, 300.0, 200.0]);
+    assert_eq!(first.force, [100.0, 300.0, 200.0, 0.0, 0.0, 0.0]);
     let second = dcs.frame(&DcsSnapshot::AT_REST, 0.006);
     assert_eq!(second.force[..3], [100.0, 300.0, 200.0]);
     assert_eq!(second.shake, 0.25);
