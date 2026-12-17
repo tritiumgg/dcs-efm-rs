@@ -5,15 +5,15 @@
 
 ## Context
 
-[ADR 0002](0002-cut-dcs-traces-to-small-fixtures.md) commits each DCS trace as a fixture of at most 2 MB, cut from an untracked raw probe log by `tools/trace-cut` with one recorded command. Under it, a cut keeps lines byte for byte and in order, so a `--spawn` cut is one contiguous slice of its spawn.
+[ADR 0002](0002-cut-dcs-traces-to-small-fixtures.md) commits each DCS trace as a fixture of at most 2 MB, cut from an untracked raw probe log by `tools/trace-cut` with one recorded command. Under it, a cut keeps lines byte for byte and in order, and a `--spawn` cut keeps only lines of its spawn.
 
-Probe log format 2 changes that (see [ADR 0006](0006-probe-log-format-2.md)). The probe writes each schema once, as an `E` line before its first `C` line, and later `C` lines name the schema by number. A raw log holds several spawns. The second and later spawns use schemas whose `E` lines were written during an earlier spawn, so a contiguous slice of one of them does not parse.
+Probe log format 2 changes that (see [ADR 0006](0006-probe-log-format-2.md)). The probe writes each schema once, as an `E` line before its first `C` line, and later `C` lines name the schema by number. A raw log holds several spawns. The second and later spawns use schemas whose `E` lines were written during an earlier spawn, so the lines of one of them alone do not parse.
 
 The probe writes the `H` line at `ed_fm_configure`. DCS calls `ed_fm_set_plugin_data_install_path` before that, so the spawn's first call comes before its `H` line.
 
 ## Decision
 
-A `--spawn` cut keeps each `E` line from before the spawn that one of its kept `C` lines names, moves those lines ahead of the spawn's first line in their order, and drops the other lines before the spawn.
+A `--spawn` cut also keeps each `E` line from before the spawn that one of its kept `C` lines names, in log order, ahead of the spawn's first line, and drops the other lines before the spawn.
 
 - A spawn starts at the calls just before its `H` line, back to the last `ed_fm_release` or a line that is neither a call nor an `E` line, so the cut keeps the spawn's `ed_fm_set_plugin_data_install_path` call. A spawn runs to the next spawn's start.
 - An export can have several schema numbers, for example after the probe writes its schemas again following a failed file write. The cut keeps the `E` line of each number it needs and no other.
@@ -26,7 +26,7 @@ A `--spawn` cut keeps each `E` line from before the spawn that one of its kept `
 
 ## Consequences
 
-- A fixture is a subset of its raw log's lines, not one contiguous slice. It parses and replays on its own.
+- A fixture holds lines from before its spawn as well as the spawn's own. It parses and replays on its own.
 - A fixture's line numbers do not match its raw log's. Comments and tests that cite a line cite the fixture's line.
 - A cut of a later spawn starts with `E` lines, then the spawn's `ed_fm_set_plugin_data_install_path` call, then its `H` line. The probe does not write the calls before its first `ed_fm_configure`, so a cut of the log's first spawn starts with its `H` line.
 - `tools/trace-cut/tests/cut.rs` pins which `E` lines a spawn cut keeps, including after a failed write gives an export a second number.

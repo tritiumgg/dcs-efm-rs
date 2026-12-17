@@ -5,7 +5,7 @@
 
 ## Context
 
-The probe DLL logs every call DCS makes to an EFM, one line per call. In log format 1, each call line named its export and every input and output, as `C,<seq>,<t_ns>,<frame>,<thread>,ed_fm_<export>,<name>=<value>,...,|,<name>=<value>,...`. Those names are the same on every call of an export. `ed_fm_get_param` calls alone are about half of a log's bytes: 51-55% of format-1 bytes for the calls in each fixture in `fixtures/dcs/`.
+The probe DLL logs every call DCS makes to an EFM, one line per call. In log format 1, each call line named its export and every input and output, as `C,<seq>,<t_ns>,<frame>,<thread>,ed_fm_<export>,<name>=<value>,...,|,<name>=<value>,...`. Those names are the same on every call of an export. `ed_fm_get_param` calls alone are about half of a log's bytes: 51-55% of the bytes of a whole format-1 file, for each fixture in `fixtures/dcs/` written in format 1.
 
 Fixtures are cut to at most 2 MB (see [ADR 0004](0004-spawn-cuts-carry-their-schema-lines.md)), so the bytes per call bound how many frames a fixture holds.
 
