@@ -355,6 +355,140 @@ fn the_ground_params_follow_ground_contact_in_the_traces() {
     assert!(contact.iter().any(|&(f, reads, _)| f < 14215 && !reads));
 }
 
+/// One frame of `hot-lift.log` after the spawn frame, main thread.
+struct LiftFrame {
+    frame: u64,
+    /// `ed_fm_set_current_state` py minus `ed_fm_set_surface` h, m.
+    height: f64,
+    /// The tail after 8 and 108 is [`GROUND_TAIL`] (else empty).
+    reads: bool,
+    /// The ground's share of this frame's step, m/s2: the next frame's
+    /// `ed_fm_set_current_state` ay, which describes this step, minus the probe's
+    /// force of this step (`ed_fm_add_local_force`, rotated to DCS world axes) over
+    /// the mass, minus gravity. `None` for the last frame of a cut range.
+    push: Option<f64>,
+}
+
+fn lift_frames() -> Vec<LiftFrame> {
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join("hot-lift.log")).unwrap();
+    let calls: Vec<Call> = parse(&log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::Call(c) => Some(c),
+            _ => None,
+        })
+        .collect();
+    let configure = calls
+        .iter()
+        .find(|c| c.export == Export::Configure)
+        .unwrap();
+    let (thread, spawn) = (configure.thread, configure.frame);
+    let mut frames: Vec<u64> = calls
+        .iter()
+        .filter(|c| c.thread == thread && c.export == Export::Simulate && c.frame > spawn)
+        .map(|c| c.frame)
+        .collect();
+    frames.dedup();
+    let in_frame = |f: u64| -> Vec<&Call> {
+        calls
+            .iter()
+            .filter(|c| c.frame == f && c.thread == thread)
+            .collect()
+    };
+    let last = |frame: &[&Call], e: Export| -> Call {
+        (*frame.iter().rev().find(|c| c.export == e).unwrap()).clone()
+    };
+    let num = |c: &Call, name: &str| c.arg(name).unwrap().f64().unwrap();
+    frames
+        .iter()
+        .map(|&f| {
+            let frame = in_frame(f);
+            let t = tail(&frame);
+            assert!(t.is_empty() || t == GROUND_TAIL, "frame {f}: {t:?}");
+            let state = last(&frame, Export::SetCurrentState);
+            let surface = last(&frame, Export::SetSurface);
+            let push = frames.contains(&(f + 1)).then(|| {
+                let next = last(&in_frame(f + 1), Export::SetCurrentState);
+                let force = last(&frame, Export::AddLocalForce);
+                let out = |n: &str| force.out(n).unwrap().f64().unwrap();
+                let q = dcs_efm::Quat::new(
+                    num(&state, "quaternion_w"),
+                    num(&state, "quaternion_x"),
+                    num(&state, "quaternion_y"),
+                    num(&state, "quaternion_z"),
+                );
+                let world = q.rotate(dcs_efm::Vec3::new(out("x"), out("y"), out("z")));
+                let mass = num(&last(&frame, Export::SetCurrentMassState), "mass");
+                num(&next, "ay") - (world.y / mass - dcs_efm::axes::G)
+            });
+            LiftFrame {
+                frame: f,
+                height: num(&state, "py") - num(&surface, "h"),
+                reads: t == GROUND_TAIL,
+                push,
+            }
+        })
+        .collect()
+}
+
+/// A ground-started probe that lifts itself off and lands again (the probe's lift
+/// mode, `probe-hot-lift`): DCS stops reading 105, 205 and 11 after 8 and 108 three
+/// frames after the last step the ground pushes on, while the aircraft is 0.19 m
+/// above its spawn height, and reads them again from the frame whose step the
+/// ground first pushes on at touchdown.
+///
+/// `the_ground_params_follow_ground_contact_in_the_traces` does not take this
+/// fixture: its contact rule latches at the first acceleration that is not free
+/// fall, and the probe's lift force makes the acceleration in the air not free fall.
+#[test]
+fn the_ground_params_stop_after_liftoff_in_the_trace() {
+    let frames = lift_frames();
+    let pushed = |l: &LiftFrame| l.push.is_some_and(|p| p.abs() > 0.1);
+    let at = |f: u64| frames.iter().find(|l| l.frame == f).unwrap();
+    let spawn_height = 0.95;
+
+    // The cut holds frames 261-441 (liftoff) and 2087-2267 (touchdown).
+    let kept: Vec<u64> = frames.iter().map(|l| l.frame).collect();
+    assert_eq!(kept.first(), Some(&261));
+    assert_eq!(kept.last(), Some(&2267));
+    assert_eq!(kept.len(), 362);
+
+    for l in &frames {
+        let air = (351..=2176).contains(&l.frame);
+        assert_eq!(l.reads, !air, "frame {}", l.frame);
+        if air {
+            assert!(l.height > spawn_height + 0.19, "frame {}", l.frame);
+            assert!(!pushed(l), "frame {}: {:?}", l.frame, l.push);
+        }
+    }
+
+    // Liftoff: the last pushed step is 347; the reads stop at 351.
+    let last_push = frames
+        .iter()
+        .filter(|l| l.frame < 351 && pushed(l))
+        .map(|l| l.frame)
+        .max();
+    assert_eq!(last_push, Some(347));
+    assert!((348..=350).all(|f| !pushed(at(f))));
+    assert!((at(350).height - 1.138).abs() < 5e-4, "{}", at(350).height);
+    assert!((at(351).height - 1.141).abs() < 5e-4, "{}", at(351).height);
+
+    // Touchdown: frame 2177's step is the first the ground pushes on, and frame
+    // 2177 reads the ground params again.
+    assert!(pushed(at(2177)), "{:?}", at(2177).push);
+    assert!(
+        (at(2176).height - 1.380).abs() < 5e-4,
+        "{}",
+        at(2176).height
+    );
+    assert!(
+        (at(2177).height - 1.374).abs() < 5e-4,
+        "{}",
+        at(2177).height
+    );
+}
+
 /// `FakeDcs` reads [`GROUND_TAIL`] in exactly the frames its snapshot puts on the
 /// ground, whatever the start kind.
 #[test]

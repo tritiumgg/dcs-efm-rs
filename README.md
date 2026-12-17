@@ -18,7 +18,7 @@ It follows ED's EFM API header revision `55c5380e-58e246ee` (the first 8 hex dig
 
 ## Fixtures
 
-Probe logs in `fixtures/dcs/`, recorded with the probe missions in one DCS session with no input devices plugged in, each at most 2,000,000 bytes. `fixtures/dcs/dcs-version.txt` holds the DCS build they were recorded in. "Frames" counts the frame numbers with `C` lines. Every fixture holds one spawn. The session is one probe log with five spawns: 1 cold, 2 hot, 3 air, 4 air with wind, and 5 hot with scripted commands. "Cut from" gives the `trace-cut` options. The frame counter runs on across the spawns of a session, so ranges are session frame numbers.
+Probe logs in `fixtures/dcs/`, recorded with the probe missions in two DCS sessions with no input devices plugged in, each at most 2,000,000 bytes. `fixtures/dcs/dcs-version.txt` holds the DCS build they were recorded in. "Frames" counts the frame numbers with `C` lines. Every fixture holds one spawn. The first session is one probe log with five spawns: 1 cold, 2 hot, 3 air, 4 air with wind, and 5 hot with scripted commands; every fixture but `hot-lift.log` comes from it. The second session is one probe log with one spawn, `probe-hot-lift`, cut to `hot-lift.log`. "Cut from" gives the `trace-cut` options. The frame counter runs on across the spawns of a session, so ranges are session frame numbers.
 
 | File | Spawn | Bytes | Frames | Cut from |
 |---|---|---|---|---|
@@ -29,6 +29,7 @@ Probe logs in `fixtures/dcs/`, recorded with the probe missions in one DCS sessi
 | `air-contact.log` | `t7-probe-air`: the spawn frame, then the 300 frames before the probe reaches the ground and the frames after it, to the end of the spawn | 1,636,435 | 318 | `--spawn 3 --frames 1 --ranges 13913-14229` |
 | `axis-commands.log` | `t6-probe-hot` with scripted `LoSetCommand` axis values on 2001, 2002, 2003, 2004 and 2087 (0.3125, then -0.6875), one frame each | 311,491 | 61 | `--spawn 5 --frames 50 --ranges 25351,25636,25913,26193,26475,26758,27040,27326,27608,27893` |
 | `key-commands.log` | The same spawn: scripted keyboard commands (193-204, 631, 632, 839, 66, 67, 1032-1034), which arrive under their own ids with value 0 | 185,353 | 43 | `--spawn 5 --frames 20 --ranges 17021,17473,17756,18219,18501,18953,19236,19710,19993,20442,20724,21179,21473,21922,22210,22670,22956,23408,23868,24320,24605,25066` |
+| `hot-lift.log` | `probe-hot-lift` (second session): the spawn frame, then the frames around liftoff and around touchdown | 1,887,283 | 364 | `--spawn 1 --frames 1 --ranges 261-441,2087-2267` |
 
 ## Build
 
