@@ -7,7 +7,10 @@
 RUSTUP_TOOLCHAIN = ""
 # Link the MSVC C runtime statically, so the DLL needs no Visual C++ runtime on
 # the player's PC. dll-check fails the build if a dynamic CRT is imported.
-CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
+# /IGNORE:4099 silences only linker warning LNK4099: the libcmt that cargo-xwin
+# downloads comes without its PDB, so the linker cannot read its debug info.
+# The warning is harmless, and no code of ours triggers it.
+CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static -C link-arg=/IGNORE:4099"
 
 [tools]
 # Cross-builds the Windows DLL on macOS and Linux. On its first run it fetches
