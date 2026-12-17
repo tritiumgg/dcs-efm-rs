@@ -5,7 +5,7 @@
 
 ## Context
 
-The probe DLL logs every call DCS makes to an EFM. In DCS 2.9.33 a probe log grows about 0.4 MB/s at full rate, and one recording session of three spawns made a 63-72 MB log. A full-rate frame is about 8-9 KB at the median and up to about 100 KB when an input device sends a burst of `ed_fm_set_command` calls. Tests need real DCS traces to replay, but logs of that size do not belong in git.
+The probe DLL logs every call DCS makes to an EFM. In DCS 2.9.33 a probe log grows about 0.4 MB/s at full rate, and one recording session of three spawns made a 63-72 MB log. A full-rate frame is about 8-9 KB at the median. Tests need real DCS traces to replay, but logs of that size do not belong in git.
 
 ## Decision
 

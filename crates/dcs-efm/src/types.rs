@@ -260,13 +260,13 @@ pub struct BodyState {
     /// positive with the airflow from below [seen in DCS 2.9.33:
     /// `fixtures/dcs/cold.log`, `air.log`]. Below about 1 m/s it does not
     /// follow the velocity [seen in DCS 2.9.33: `cold.log`]. Whether the velocity is
-    /// relative to the ground or the air is \[unverified\]: every traced run had no wind.
+    /// relative to the ground or the air is \[unverified\]: every traced spawn but `air-wind.log` had no wind.
     pub aoa: f64,
     /// Angle of sideslip as DCS gives it, rad: `asin(v / |V|)` of the body velocity,
     /// positive with the airflow from the right [seen in DCS 2.9.33:
     /// `fixtures/dcs/cold.log`]. Below about 1 m/s it does not follow the
     /// velocity [seen in DCS 2.9.33: `cold.log`]. Whether the velocity is relative to
-    /// the ground or the air is \[unverified\]: every traced run had no wind.
+    /// the ground or the air is \[unverified\]: every traced spawn but `air-wind.log` had no wind.
     pub aos: f64,
 }
 

@@ -25,7 +25,7 @@ Probe logs in `fixtures/dcs/`, recorded with the probe missions in one DCS sessi
 | `cold.log` | `t7-probe-cold` | 978,849 | 201 | `--spawn 1 --frames 200` |
 | `hot.log` | `t6-probe-hot` | 1,061,542 | 201 | `--spawn 2 --frames 200` |
 | `air.log` | `t7-probe-air`; `ed_fm_make_balance` follows the start | 1,037,420 | 201 | `--spawn 3 --frames 200` |
-| `air-wind.log` | `probe-air-wind`: `t7-probe-air` with a 10 m/s crosswind; `ed_fm_make_balance` follows the start | 1,053,827 | 201 | `--spawn 4 --frames 200` |
+| `air-wind.log` | `probe-air-wind`: `t7-probe-air`, but the mission sets wind speed 10 across the heading; `ed_fm_make_balance` follows the start | 1,053,827 | 201 | `--spawn 4 --frames 200` |
 | `air-contact.log` | `t7-probe-air`: the spawn frame, then the 300 frames before the probe reaches the ground and the frames after it, to the end of the spawn | 1,636,435 | 318 | `--spawn 3 --frames 1 --ranges 13913-14229` |
 | `axis-commands.log` | `t6-probe-hot` with scripted `LoSetCommand` axis values on 2001, 2002, 2003, 2004 and 2087 (0.3125, then -0.6875), one frame each | 311,491 | 61 | `--spawn 5 --frames 50 --ranges 25351,25636,25913,26193,26475,26758,27040,27326,27608,27893` |
 | `key-commands.log` | The same spawn: scripted keyboard commands (193-204, 631, 632, 839, 66, 67, 1032-1034), which arrive under their own ids with value 0 | 185,353 | 43 | `--spawn 5 --frames 20 --ranges 17021,17473,17756,18219,18501,18953,19236,19710,19993,20442,20724,21179,21473,21922,22210,22670,22956,23408,23868,24320,24605,25066` |
