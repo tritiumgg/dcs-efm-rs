@@ -1,7 +1,7 @@
 # ADR 0002: Commit DCS traces only as small fixtures cut by `trace-cut`
 
 **Date:** 2026-12-16
-**Status:** Accepted
+**Status:** Superseded by [ADR 0004](0004-spawn-cuts-carry-their-schema-lines.md)
 
 ## Context
 

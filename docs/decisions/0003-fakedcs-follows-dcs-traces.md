@@ -1,7 +1,7 @@
 # ADR 0003: Make `FakeDcs` follow DCS's traced call order
 
 **Date:** 2026-12-16
-**Status:** Accepted
+**Status:** Superseded by [ADR 0005](0005-fakedcs-follows-dcs-traces.md)
 
 ## Context
 
