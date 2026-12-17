@@ -1,5 +1,8 @@
 //! The probe DLL: it answers every `ed_fm_*` call with a neutral value and logs every
 //! call DCS makes, with its raw arguments in DCS axes, so its log can be replayed.
+//! Neutral unless armed: a mission's marker fuel turns on the [`lift`] mode, which
+//! returns loads that lift a ground-started probe a few meters and land it again.
+//! Its `ed_fm_get_param` answers stay 0 in every mode.
 //!
 //! The log format is in [`format`](mod@format). The log goes to `<DCS user folder>\Logs\
 //! efm-probe-<unix seconds>.log` ([`paths`]).
@@ -18,6 +21,7 @@
 #![deny(unsafe_code)]
 
 pub mod format;
+pub mod lift;
 pub mod paths;
 pub mod sink;
 
@@ -28,9 +32,13 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use dcs_efm::{Arg, CallRecord, DcsConfig, ED_HEADER_REVISION, EXPORTS, Efm, Export};
+use dcs_efm::{
+    Arg, CallRecord, DcsConfig, ED_HEADER_REVISION, EXPORTS, Efm, Export, Loads, MassState,
+    StartKind, Surface, WorldState,
+};
 
 use crate::format::{Header, Schemas, Stamp};
+use crate::lift::Lift;
 use crate::sink::{BUFFER_BYTES, Sink};
 
 /// The probe's version.
@@ -215,9 +223,12 @@ fn write_call(
     schemas.write_call(w, stamp, rec)
 }
 
-/// The probe's flight model: neutral answers everywhere (zero loads, no mass change,
-/// every parameter 0, no balance).
-pub struct Probe;
+/// The probe's flight model: neutral answers (zero loads, no mass change, every
+/// parameter 0, no balance) unless the [`lift`] mode is armed; then only the loads
+/// change. Each instance keeps its own lift state.
+pub struct Probe {
+    lift: Lift,
+}
 
 impl Efm for Probe {
     fn configure(cfg: &DcsConfig<'_>) -> Self {
@@ -239,7 +250,33 @@ impl Efm for Probe {
             };
             sink.line(|w| format::write_header(w, &h));
         }
-        Probe
+        Probe {
+            lift: Lift::NEUTRAL,
+        }
+    }
+
+    fn set_internal_fuel(&mut self, kg: f64) {
+        self.lift.set_fuel(kg);
+    }
+
+    fn start(&mut self, kind: StartKind) {
+        self.lift.start(kind);
+    }
+
+    fn set_world_state(&mut self, s: &WorldState) {
+        self.lift.set_world(s);
+    }
+
+    fn set_mass_state(&mut self, m: &MassState) {
+        self.lift.set_mass(m);
+    }
+
+    fn set_surface(&mut self, s: &Surface) {
+        self.lift.set_surface(s);
+    }
+
+    fn simulate(&mut self, dt: f64) -> Loads {
+        self.lift.step(dt)
     }
 
     fn trace(rec: &CallRecord<'_>) {
