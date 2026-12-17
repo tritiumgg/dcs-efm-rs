@@ -6,25 +6,38 @@ use std::ffi::CString;
 use std::sync::Mutex;
 
 use dcs_efm::fake::{DcsSnapshot, FakeDcs};
+use dcs_efm::replay::{self, Line};
 use dcs_efm::{CallRecord, DcsConfig, Efm, Export, Host, StartKind};
-use efm_probe::format::{self, Header, Stamp};
+use efm_probe::format::{self, Header, Schemas, Stamp};
 use trace_cut::{Error, Options, cut};
 
-/// What a logging host has written, and its frame counter.
+/// What a logging host has written, its frame counter, and the schemas its log has
+/// defined.
 struct Log {
     text: String,
     seq: u64,
     frame: u64,
+    schemas: Schemas,
+}
+
+impl Log {
+    /// Starts a new log: no text and no schema defined.
+    fn restart(&mut self) {
+        self.text.clear();
+        self.schemas = Schemas::new();
+    }
 }
 
 /// Logs every call in the probe's format with no sampling, as the probe does in its
-/// first frames, and an `H` line at each configure.
+/// first frames, and an `H` line at each configure. Like the probe, it writes each
+/// schema's `E` line once per log, not once per spawn.
 macro_rules! logger {
     ($ty:ident, $log:ident) => {
         static $log: Mutex<Log> = Mutex::new(Log {
             text: String::new(),
             seq: 0,
             frame: 0,
+            schemas: Schemas::new(),
         });
 
         struct $ty;
@@ -54,7 +67,8 @@ macro_rules! logger {
                 if rec.export == Export::Simulate {
                     l.frame += 1;
                 }
-                format::write_call(&mut l.text, stamp, rec).unwrap();
+                let Log { text, schemas, .. } = &mut *l;
+                schemas.write_call(text, stamp, rec).unwrap();
             }
         }
     };
@@ -79,7 +93,13 @@ const SPAWN_COMMANDS: usize = 6;
 /// A cold and a hot spawn of `FRAMES` frames each, with commands at `COMMAND_AT`,
 /// and one line of each other kind after the first spawn.
 fn original_log() -> String {
-    let _ = std::mem::take(&mut ORIGINAL.lock().unwrap().text);
+    original_log_forgetting_at(None)
+}
+
+/// [`original_log`], with the logger forgetting every schema before frame `forget`
+/// of the first spawn, as the probe does after a failed file write.
+fn original_log_forgetting_at(forget: Option<u64>) -> String {
+    ORIGINAL.lock().unwrap().restart();
     let install = CString::new("/Mods/aircraft/Probe").unwrap();
     let mut dcs = FakeDcs::new(&HOST);
     let snap = DcsSnapshot::AT_REST;
@@ -87,6 +107,9 @@ fn original_log() -> String {
         // The spawn runs frame 0.
         dcs.spawn(&install, kind, &snap, 100.0);
         for i in 1..FRAMES {
+            if k == 0 && forget == Some(i) {
+                ORIGINAL.lock().unwrap().schemas.forget();
+            }
             if COMMAND_AT.contains(&i) {
                 dcs.command(2001, i as f32 / 10.0);
             }
@@ -105,13 +128,57 @@ fn original_log() -> String {
     std::mem::take(&mut ORIGINAL.lock().unwrap().text)
 }
 
-fn fields(line: &str) -> Vec<&str> {
-    line.split(',').collect()
+/// Each line of a whole log, with the frame and export of a `C` line.
+fn rows(log: &str) -> Vec<(&str, Option<(u64, &'static str)>)> {
+    let parsed = replay::parse(log).unwrap();
+    log.lines()
+        .zip(parsed)
+        .map(|(raw, l)| match l {
+            Line::Call(c) => (raw, Some((c.frame, c.export.name()))),
+            _ => (raw, None),
+        })
+        .collect()
 }
 
-/// A `C` line from its export on: what replay passes.
-fn call_part(line: &str) -> String {
-    fields(line)[5..].join(",")
+/// The calls of a log: export, inputs and outputs, what replay passes and answers.
+fn calls(log: &str) -> Vec<replay::Call> {
+    replay::parse(log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::Call(c) => Some(replay::Call {
+                seq: 0,
+                t_ns: 0,
+                frame: 0,
+                thread: 0,
+                ..c
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The `ed_fm_simulate` calls of a log.
+fn simulates(log: &str) -> usize {
+    exports(log, Export::Simulate)
+}
+
+/// The calls of a log to `e`.
+fn exports(log: &str, e: Export) -> usize {
+    calls(log).iter().filter(|c| c.export == e).count()
+}
+
+/// The schema number a format-2 `C` line uses.
+fn schema_of(line: &str) -> Option<u32> {
+    line.strip_prefix("C,")?.split(',').nth(4)?.parse().ok()
+}
+
+/// The schema numbers of a log's `E` lines.
+fn schema_numbers<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<u32> {
+    lines
+        .into_iter()
+        .filter_map(|l| l.strip_prefix("E,")?.split(',').next()?.parse().ok())
+        .collect()
 }
 
 #[test]
@@ -124,15 +191,14 @@ fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
     };
     let c = cut(&log, &opts).unwrap();
 
-    // The expected lines, found from the text alone.
+    // The expected lines, found from the parsed log.
+    let rows = rows(&log);
     let mut configure = Vec::new();
     let mut command = BTreeSet::new();
-    for l in log.lines().filter(|l| l.starts_with("C,")) {
-        let f = fields(l);
-        let frame: u64 = f[3].parse().unwrap();
-        match f[5] {
-            "ed_fm_configure" => configure.push(frame),
-            "ed_fm_set_command" => {
+    for &(_, c) in &rows {
+        match c {
+            Some((frame, "ed_fm_configure")) => configure.push(frame),
+            Some((frame, "ed_fm_set_command")) => {
                 command.insert(frame);
             }
             _ => {}
@@ -142,18 +208,17 @@ fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
     // Each spawn frame holds the spawn's commands too.
     assert_eq!(command.len(), 2 * (COMMAND_AT.len() + 1));
     let always: Vec<&str> = efm_probe::ALWAYS.iter().map(|e| e.name()).collect();
-    let expected: Vec<&str> = log
-        .lines()
-        .filter(|l| {
-            let f = fields(l);
-            if f[0] != "C" {
+    let expected: Vec<&str> = rows
+        .iter()
+        .filter(|&&(_, c)| {
+            let Some((frame, export)) = c else {
                 return true;
-            }
-            let frame: u64 = f[3].parse().unwrap();
-            always.contains(&f[5])
+            };
+            always.contains(&export)
                 || configure.iter().any(|&s| (s..s + KEEP).contains(&frame))
                 || command.contains(&frame)
         })
+        .map(|&(raw, _)| raw)
         .collect();
     let kept: Vec<&str> = c.text.lines().collect();
     assert_eq!(kept.len(), expected.len());
@@ -165,7 +230,7 @@ fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
     assert_eq!(c.command_frames, 4);
 
     // Every line kind stays; something was dropped.
-    for k in ["H,", "K,", "X,", "S,", "P,"] {
+    for k in ["H,", "E,", "K,", "X,", "S,", "P,"] {
         assert_eq!(
             log.lines().filter(|l| l.starts_with(k)).count(),
             kept.iter().filter(|l| l.starts_with(k)).count(),
@@ -174,20 +239,13 @@ fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
     }
     assert!(kept.len() < log.lines().count());
     // Frames outside the windows and without a command lose their calls.
-    let simulates = |t: &str| t.matches(",ed_fm_simulate,dt=").count();
     assert_eq!(simulates(&log), 2 * FRAMES as usize);
     assert_eq!(simulates(&c.text), 2 * (KEEP as usize + 2));
 
     // The cut replays, with the same calls in the same order.
-    let _ = std::mem::take(&mut REPLAYED.lock().unwrap().text);
+    REPLAYED.lock().unwrap().restart();
     let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
     let replayed = std::mem::take(&mut REPLAYED.lock().unwrap().text);
-    let calls = |t: &str| -> Vec<String> {
-        t.lines()
-            .filter(|l| l.starts_with("C,"))
-            .map(call_part)
-            .collect()
-    };
     assert_eq!(n, calls(&c.text).len());
     assert_eq!(calls(&replayed), calls(&c.text));
 }
@@ -196,10 +254,13 @@ fn a_cut_keeps_the_listed_lines_drops_the_rest_and_replays() {
 fn ranges_keep_their_frames_and_replace_the_command_frames() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let log = original_log();
-    let configure: Vec<u64> = log
-        .lines()
-        .filter(|l| l.starts_with("C,") && fields(l)[5] == "ed_fm_configure")
-        .map(|l| fields(l)[3].parse().unwrap())
+    let rows = rows(&log);
+    let configure: Vec<u64> = rows
+        .iter()
+        .filter_map(|&(_, c)| match c {
+            Some((frame, "ed_fm_configure")) => Some(frame),
+            _ => None,
+        })
         .collect();
     assert_eq!(configure.len(), 2);
     // The frame counter runs on across tests, so ranges count from the first spawn.
@@ -217,31 +278,29 @@ fn ranges_keep_their_frames_and_replace_the_command_frames() {
         .filter(|&&e| e != Export::SetCommand)
         .map(|e| e.name())
         .collect();
-    let expected: Vec<&str> = log
-        .lines()
-        .filter(|l| {
-            let f = fields(l);
-            if f[0] != "C" {
+    let expected: Vec<&str> = rows
+        .iter()
+        .filter(|&&(_, c)| {
+            let Some((frame, export)) = c else {
                 return true;
-            }
-            let frame: u64 = f[3].parse().unwrap();
-            always.contains(&f[5])
+            };
+            always.contains(&export)
                 || configure.iter().any(|&s| (s..s + KEEP).contains(&frame))
                 || ranges.iter().any(|r| r.contains(&frame))
         })
+        .map(|&(raw, _)| raw)
         .collect();
     let kept: Vec<&str> = c.text.lines().collect();
     assert_eq!(kept, expected);
     assert_eq!(c.command_frames, 3);
     // The commands kept: the spawn's and frame 2's in each spawn (in a configure
     // window), and frame 9's.
-    let commands = |t: &str| t.matches(",ed_fm_set_command,").count();
+    let commands = |t: &str| exports(t, Export::SetCommand);
     assert_eq!(commands(&log), 2 * (COMMAND_AT.len() + SPAWN_COMMANDS));
     assert_eq!(commands(&c.text), 2 * (SPAWN_COMMANDS + 1) + 1);
-    let simulates = |t: &str| t.matches(",ed_fm_simulate,dt=").count();
     assert_eq!(simulates(&c.text), 2 * KEEP as usize + 3);
 
-    let _ = std::mem::take(&mut REPLAYED.lock().unwrap().text);
+    REPLAYED.lock().unwrap().restart();
     let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
     assert_eq!(n, kept.iter().filter(|l| l.starts_with("C,")).count());
 }
@@ -258,12 +317,30 @@ fn a_spawn_cut_keeps_only_that_spawns_lines() {
         .collect();
     assert_eq!(h.len(), 2);
     let lines: Vec<&str> = log.lines().collect();
+    let rows = rows(&log);
     // The second spawn's install-path call comes before its `H` line, so it starts
     // there.
-    assert!(lines[h[1] - 1].contains(",ed_fm_set_plugin_data_install_path,"));
+    assert_eq!(
+        rows[h[1] - 1].1.map(|(_, e)| e),
+        Some("ed_fm_set_plugin_data_install_path")
+    );
     assert!(lines[h[1] - 2].starts_with("P,"));
     let s2 = h[1] - 1;
-    for (spawn, want) in [(1, &lines[..s2]), (2, &lines[s2..])] {
+    // The second spawn uses schemas the first defined, so its cut starts with
+    // their `E` lines.
+    let used_2: BTreeSet<u32> = lines[s2..].iter().filter_map(|l| schema_of(l)).collect();
+    let spawn_1_schemas: Vec<&str> = lines[..s2]
+        .iter()
+        .copied()
+        .filter(|l| schema_numbers([*l]).iter().any(|n| used_2.contains(n)))
+        .collect();
+    assert!(!spawn_1_schemas.is_empty());
+    let want_2: Vec<&str> = spawn_1_schemas
+        .iter()
+        .chain(&lines[s2..])
+        .copied()
+        .collect();
+    for (spawn, want) in [(1, &lines[..s2]), (2, &want_2[..])] {
         let opts = Options {
             spawn: Some(spawn),
             ..Options::default()
@@ -271,7 +348,7 @@ fn a_spawn_cut_keeps_only_that_spawns_lines() {
         let c = cut(&log, &opts).unwrap();
         assert_eq!(c.text.lines().collect::<Vec<_>>(), want, "spawn {spawn}");
         assert_eq!(c.lines_in, lines.len());
-        assert_eq!(c.text.matches(",ed_fm_configure,").count(), 1);
+        assert_eq!(exports(&c.text, Export::Configure), 1);
     }
     let opts = Options {
         spawn: Some(3),
@@ -343,4 +420,77 @@ fn a_last_line_without_a_line_end_is_dropped_and_reported() {
     // A first line with no line end is the whole log, and partial.
     let c = cut("K,1,0,", &Options::default()).unwrap();
     assert_eq!((c.text.as_str(), c.partial_line), ("", Some(1)));
+}
+
+#[test]
+fn a_spawn_cut_keeps_the_schema_lines_written_before_the_spawn() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let log = original_log();
+    let opts = Options {
+        frames: KEEP,
+        spawn: Some(2),
+        ..Options::default()
+    };
+    let c = cut(&log, &opts).unwrap();
+    let h2 = log.match_indices("\nH,").nth(1).unwrap().0;
+    let (spawn_1, _) = log.split_at(h2);
+    // The cut starts with `E` lines written during spawn 1, then spawn 2's first
+    // line.
+    let first_call = c.text.lines().position(|l| l.starts_with("C,")).unwrap();
+    assert!(first_call > 0);
+    let leading: Vec<&str> = c.text.lines().take(first_call).collect();
+    for l in &leading {
+        assert!(l.starts_with("E,"), "{l}");
+        assert!(spawn_1.lines().any(|s| s == *l), "{l}");
+    }
+    // It is enough to replay.
+    REPLAYED.lock().unwrap().restart();
+    let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
+    assert_eq!(n, calls(&c.text).len());
+    // Without those lines, the cut does not parse.
+    let bare: String = c
+        .text
+        .lines()
+        .skip(first_call)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let e = replay::parse(&bare).unwrap_err();
+    assert!(e.message.contains("no E line"), "{e}");
+}
+
+#[test]
+fn a_spawn_cut_keeps_each_schema_number_it_needs_and_no_other() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // The logger forgets its schemas in spawn 1, as the probe does after a failed
+    // file write, so the per-frame exports get a second number.
+    let log = original_log_forgetting_at(Some(10));
+    let parsed = replay::parse(&log).unwrap();
+    let simulate_schemas: Vec<u32> = parsed
+        .iter()
+        .filter_map(|l| match l {
+            Line::Schema(s) if s.export == Export::Simulate => Some(s.number),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(simulate_schemas.len(), 2);
+    let opts = Options {
+        frames: KEEP,
+        spawn: Some(2),
+        ..Options::default()
+    };
+    let c = cut(&log, &opts).unwrap();
+    let kept = schema_numbers(c.text.lines());
+    // Spawn 2 uses only the second number.
+    assert!(kept.contains(&simulate_schemas[1]));
+    assert!(!kept.contains(&simulate_schemas[0]));
+    // Each kept `E` line is used by a kept `C` line.
+    let used: BTreeSet<u32> = c.text.lines().filter_map(schema_of).collect();
+    assert_eq!(kept.iter().copied().collect::<BTreeSet<_>>(), used);
+    REPLAYED.lock().unwrap().restart();
+    let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
+    assert_eq!(n, calls(&c.text).len());
+
+    // A whole-log cut keeps both numbers of every export, as every `E` line.
+    let c = cut(&log, &Options::default()).unwrap();
+    assert_eq!(schema_numbers(c.text.lines()), schema_numbers(log.lines()));
 }

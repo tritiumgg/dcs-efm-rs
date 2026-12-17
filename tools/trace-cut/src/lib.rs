@@ -1,9 +1,9 @@
-//! Cuts a probe log (format 1, see `dcs_efm::replay`) to a fixture small enough to
+//! Cuts a probe log (format 2, see `dcs_efm::replay`) to a fixture small enough to
 //! commit that still replays.
 //!
 //! The cut keeps, in their order and byte for byte:
 //!
-//! - every `H`, `K`, `X`, `S` and `P` line;
+//! - every `H`, `E`, `K`, `X`, `S` and `P` line;
 //! - the `C` line of every call to an export in the probe's `ALWAYS` list;
 //! - every `C` line of the first [`Options::frames`] frames after each
 //!   `ed_fm_configure`, counting the configure's own frame;
@@ -17,7 +17,13 @@
 //! With [`Options::spawn`], the cut reads only one spawn of a log. The probe writes
 //! the `H` line at `ed_fm_configure`, after DCS's calls that come before it, so a
 //! spawn starts at the `C` lines just before its `H` line, back to the last
-//! `ed_fm_release` or other line, and runs to the next spawn's start.
+//! `ed_fm_release` or other line, and runs to the next spawn's start. The probe
+//! writes a schema's `E` line once, before its first `C` line, so a spawn's `C` lines
+//! can use schemas defined before the spawn. The cut keeps each such `E` line that a
+//! kept `C` line names, in its order, before the spawn's first line; it drops the
+//! other `E` lines before the spawn. An export can have several schema numbers, for
+//! example after the probe writes its schemas again following a failed file write;
+//! the cut keeps the `E` line of each number it needs.
 //!
 //! It drops every other `C` line. A frame is the `C` lines that carry one frame
 //! number; its `ed_fm_simulate` ends it.
@@ -86,7 +92,7 @@ pub fn parse_ranges(s: &str) -> Result<Vec<RangeInclusive<u64>>, String> {
 /// Why a cut failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// A line does not parse as probe log format 1.
+    /// A line does not parse as a probe log.
     Parse(replay::Error),
     /// [`Options::spawn`] is 0, or the log has fewer `H` lines than it.
     NoSpawn {
@@ -151,9 +157,14 @@ pub struct Cut {
     pub partial_line: Option<usize>,
 }
 
-/// The index of each spawn's first line (see the crate documentation).
+/// The index of each spawn's first line (see the crate documentation). An `E` line
+/// among the calls before an `H` line belongs to that spawn.
 fn spawn_starts(parsed: &[(&str, Line)]) -> Vec<usize> {
-    let pre_configure = |l: &Line| matches!(l, Line::Call(c) if c.export != Export::Release);
+    let pre_configure = |l: &Line| match l {
+        Line::Call(c) => c.export != Export::Release,
+        Line::Schema(_) => true,
+        _ => false,
+    };
     let mut starts = Vec::new();
     for (i, (_, l)) in parsed.iter().enumerate() {
         if matches!(l, Line::Header(_)) {
@@ -168,6 +179,11 @@ fn spawn_starts(parsed: &[(&str, Line)]) -> Vec<usize> {
     starts
 }
 
+/// The schema number of a format-2 `C` line, which `parse` has accepted.
+fn schema_number(raw: &str) -> Option<u32> {
+    raw.strip_prefix("C,")?.split(',').nth(4)?.parse().ok()
+}
+
 /// Cuts `log` as the crate documentation says. Fails if a line does not parse or the
 /// result is larger than `opts.max_bytes`.
 pub fn cut(log: &str, opts: &Options) -> Result<Cut, Error> {
@@ -176,6 +192,8 @@ pub fn cut(log: &str, opts: &Options) -> Result<Cut, Error> {
     let lines = replay::parse(whole).map_err(Error::Parse)?;
     let mut parsed: Vec<(&str, Line)> = whole.lines().zip(lines).collect();
     let lines_in = parsed.len() + usize::from(partial_line.is_some());
+    // The `E` lines before the cut spawn: schema number and line.
+    let mut before: Vec<(u32, &str)> = Vec::new();
     if let Some(spawn) = opts.spawn {
         let starts = spawn_starts(&parsed);
         let Some(&first) = spawn.checked_sub(1).and_then(|i| starts.get(i)) else {
@@ -186,7 +204,13 @@ pub fn cut(log: &str, opts: &Options) -> Result<Cut, Error> {
         };
         let end = starts.get(spawn).copied().unwrap_or(parsed.len());
         parsed.truncate(end);
-        parsed.drain(..first);
+        before = parsed
+            .drain(..first)
+            .filter_map(|(raw, l)| match l {
+                Line::Schema(s) => Some((s.number, raw)),
+                _ => None,
+            })
+            .collect();
     }
 
     let ranged = !opts.ranges.is_empty();
@@ -211,18 +235,25 @@ pub fn cut(log: &str, opts: &Options) -> Result<Cut, Error> {
     let command_frames = commands.iter().filter(|&&f| !in_window(f)).count();
     let always = |e: Export| efm_probe::ALWAYS.contains(&e) && !(ranged && e == Export::SetCommand);
 
-    let mut text = String::new();
-    let mut lines_out = 0;
-    for (raw, l) in &parsed {
-        let keep = match l {
+    let kept: Vec<&str> = parsed
+        .iter()
+        .filter(|(_, l)| match l {
             Line::Call(c) => always(c.export) || in_window(c.frame) || commands.contains(&c.frame),
             _ => true,
-        };
-        if keep {
-            text.push_str(raw);
-            text.push('\n');
-            lines_out += 1;
-        }
+        })
+        .map(|&(raw, _)| raw)
+        .collect();
+    let needed: BTreeSet<u32> = kept.iter().filter_map(|raw| schema_number(raw)).collect();
+    let mut text = String::new();
+    let mut lines_out = 0;
+    let schemas = before
+        .iter()
+        .filter(|(n, _)| needed.contains(n))
+        .map(|&(_, raw)| raw);
+    for raw in schemas.chain(kept) {
+        text.push_str(raw);
+        text.push('\n');
+        lines_out += 1;
     }
     if text.len() > opts.max_bytes {
         return Err(Error::TooLarge {
