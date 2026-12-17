@@ -45,6 +45,10 @@ pub struct DcsSnapshot {
     pub posts: [EdFmSuspensionInfo; 4],
     /// Number of posts DCS reports.
     pub post_count: usize,
+    /// Whether DCS's ground model has the aircraft on its wheels in this frame. In
+    /// such a frame DCS reads parameters 105, 205 and 11 at the end of its reads
+    /// [seen in DCS 2.9.33: `air-contact.log`, `cold.log`].
+    pub on_ground: bool,
 }
 
 impl DcsSnapshot {
@@ -67,6 +71,7 @@ impl DcsSnapshot {
             wheel_speed_x: 0.0,
         }; 4],
         post_count: 4,
+        on_ground: true,
     };
 }
 
@@ -143,10 +148,16 @@ const FRAME_DRAW_HEAD: [u32; 2] = [203, 103];
 /// Read after [`DRAW_PARAMS`] in a frame [seen in DCS 2.9.33: `cold.log` frame 2,
 /// `air.log` frame 12566].
 const FRAME_DRAW_TAIL: [u32; 2] = [8, 108];
-/// Read after [`FRAME_DRAW_TAIL`] in a frame of a cold or hot start, not of an air
-/// start [seen in DCS 2.9.33: `cold.log` frame 2, `hot.log` frame 6205, not in
-/// `air.log` frame 12566]. Whether DCS keys this on the start kind or on ground
-/// contact is [unverified].
+/// Read after [`FRAME_DRAW_TAIL`] in each frame in which DCS has the aircraft on its
+/// wheels ([`DcsSnapshot::on_ground`]). In every traced spawn DCS reads it from the
+/// frame before the first frame whose `ed_fm_set_current_state` acceleration is not
+/// free fall (the ground pushing back) to the end of the trace: the first frame after
+/// the spawn frame in a cold or hot start, and frame 1651 after it in the air start
+/// that fell 499 m [seen in DCS 2.9.33: `cold.log` frames 1-2, `hot.log` frames
+/// 6204-6205, `air-contact.log` frames 14215-14228, none in `air.log`]. Whether DCS
+/// stops reading it when the aircraft leaves the ground is [unverified]. 105 and 11
+/// also come earlier in some frames of every start kind, with the rotor-speed reads,
+/// which `FakeDcs` does not make.
 const GROUND_TAIL: [u32; 3] = [105, 205, 11];
 /// LERX vortex indices DCS asks for each frame, though each answer is false
 /// [seen in DCS 2.9.33: `cold.log` frame 2].
@@ -156,7 +167,6 @@ const LERX: u32 = 3;
 pub struct FakeDcs<'h, T: Efm> {
     host: &'h Host<T>,
     draw_args: [f32; DRAW_ARGS],
-    air_start: bool,
     /// `ed_fm_configure`'s `cfg_path`. DCS passes an empty string for the probe
     /// vehicle [seen in DCS 2.9.33: `cold.log` line 3], the default.
     pub cfg_path: &'static CStr,
@@ -175,7 +185,6 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         Self {
             host,
             draw_args: [0.0; DRAW_ARGS],
-            air_start: false,
             cfg_path: c"",
             after_configure: || {},
             read_params: true,
@@ -211,7 +220,6 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         fuel: f64,
     ) -> Option<(bool, [f64; 15])> {
         let h = self.host;
-        self.air_start = kind == StartKind::HotInAir;
         // SAFETY: every pointer below is null or points to a live local.
         unsafe {
             h.ed_fm_set_plugin_data_install_path(install_path.as_ptr());
@@ -441,7 +449,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         self.params(&FRAME_DRAW_HEAD);
         self.params(&DRAW_PARAMS);
         self.params(&FRAME_DRAW_TAIL);
-        if !self.air_start {
+        if snap.on_ground {
             self.params(&GROUND_TAIL);
         }
         self.end_frame(snap, dt);

@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use dcs_efm::fake::{DcsSnapshot, FakeDcs};
+use dcs_efm::replay::Call;
 use dcs_efm::replay::{Line, parse};
 use dcs_efm::{Arg, CallRecord, DcsConfig, Efm, Export, Host, StartKind};
 
@@ -32,10 +33,12 @@ static HOST: Host<Order> = Host::new();
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/dcs");
 
-/// The probe vehicle has three wheels; DCS reports three posts.
-fn probe_snapshot() -> DcsSnapshot {
+/// The probe vehicle has three wheels; DCS reports three posts. A ground start
+/// is on its wheels; the traced air starts are not, for 200 frames.
+fn probe_snapshot(kind: StartKind) -> DcsSnapshot {
     let mut s = DcsSnapshot::AT_REST;
     s.post_count = 3;
+    s.on_ground = kind != StartKind::HotInAir;
     s
 }
 
@@ -129,8 +132,8 @@ const KINDS: [(StartKind, &str); 3] = [
 #[test]
 fn a_spawn_and_its_first_frame_match_the_traces() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let snap = probe_snapshot();
     for (kind, file) in KINDS {
+        let snap = probe_snapshot(kind);
         let mut dcs = FakeDcs::new(&HOST);
         take();
         dcs.spawn(c"C:\\Mods\\T", kind, &snap, 200.0);
@@ -164,8 +167,8 @@ fn spawn_ids(name: &str) -> Vec<u32> {
 #[test]
 fn the_spawn_reads_the_traced_params_before_the_cockpit_call() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let snap = probe_snapshot();
     for (kind, file) in KINDS {
+        let snap = probe_snapshot(kind);
         let mut dcs = FakeDcs::new(&HOST);
         take();
         dcs.spawn(c"C:\\Mods\\T", kind, &snap, 200.0);
@@ -189,8 +192,8 @@ fn the_spawn_reads_the_traced_params_before_the_cockpit_call() {
 #[test]
 fn a_later_frame_matches_the_traces() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let snap = probe_snapshot();
     for (kind, file) in KINDS {
+        let snap = probe_snapshot(kind);
         let mut dcs = FakeDcs::new(&HOST);
         dcs.spawn(c"C:\\Mods\\T", kind, &snap, 200.0);
         dcs.frame(&snap, 0.006);
@@ -240,8 +243,8 @@ fn first_clouds(name: &str) -> (f32, f32) {
 
 #[test]
 fn the_pre_start_clouds_call_sends_the_traced_values() {
-    let snap = probe_snapshot();
     for (kind, file) in KINDS {
+        let snap = probe_snapshot(kind);
         CLOUDS.lock().unwrap().clear();
         let mut dcs = FakeDcs::new(&CLOUD_HOST);
         dcs.spawn(c"C:\\Mods\\T", kind, &snap, 200.0);
@@ -249,5 +252,129 @@ fn the_pre_start_clouds_call_sends_the_traced_values() {
         let first = CLOUDS.lock().unwrap()[0];
         assert_eq!(first, first_clouds(file), "{file}");
         assert_eq!(first, (-1.0, -1.0), "{file}");
+    }
+}
+
+const GROUND_TAIL: [u32; 3] = [105, 205, 11];
+
+/// The `ed_fm_get_param` ids a frame reads after the last 108 that follows its
+/// `ed_fm_set_draw_args_v2`, on the configure's thread.
+fn tail(frame: &[&Call]) -> Vec<u32> {
+    let draw = frame
+        .iter()
+        .rposition(|c| c.export == Export::SetDrawArgsV2)
+        .expect("a frame draws");
+    let ids: Vec<u32> = frame[draw..]
+        .iter()
+        .filter(|c| c.export == Export::GetParam)
+        .map(|c| c.arg("param_enum").unwrap().u32().unwrap())
+        .collect();
+    let last = ids
+        .iter()
+        .rposition(|&id| id == 108)
+        .expect("a frame reads 108");
+    ids[last + 1..].to_vec()
+}
+
+/// Each fixture frame after the spawn frame that ends with `ed_fm_simulate`: whether it reads
+/// [`GROUND_TAIL`] after 8 and 108, and whether the ground has pushed back by the
+/// next frame. The ground pushes back in a frame whose `ed_fm_set_current_state`
+/// acceleration is not free fall (`ay` -9.81); the accelerations lag one frame.
+fn tails_and_contact(name: &str) -> Vec<(u64, bool, bool)> {
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join(name)).unwrap();
+    let mut calls = Vec::new();
+    let mut main = None;
+    for l in parse(&log).unwrap() {
+        let Line::Call(c) = l else { continue };
+        if c.export == Export::Configure && main.is_some() {
+            break;
+        }
+        if c.export == Export::Configure {
+            main = Some((c.thread, c.frame));
+        }
+        if let Some((thread, _)) = main
+            && c.thread == thread
+        {
+            calls.push(c);
+        }
+    }
+    let (_, spawn) = main.unwrap();
+    // A frame that `ed_fm_release` cuts short reaches no `ed_fm_simulate`.
+    let mut frames: Vec<u64> = calls
+        .iter()
+        .filter(|c| c.export == Export::Simulate && c.frame > spawn)
+        .map(|c| c.frame)
+        .collect();
+    frames.dedup();
+    let pushed = |f: u64| {
+        calls.iter().any(|c| {
+            c.frame == f
+                && c.export == Export::SetCurrentState
+                && c.arg("ay").unwrap().f64().unwrap() != -9.81
+        })
+    };
+    let first_push = frames.iter().copied().find(|&f| pushed(f));
+    frames
+        .iter()
+        .map(|&f| {
+            let frame: Vec<&Call> = calls.iter().filter(|c| c.frame == f).collect();
+            let t = tail(&frame);
+            assert!(t.is_empty() || t == GROUND_TAIL, "{name} frame {f}: {t:?}");
+            (f, t == GROUND_TAIL, first_push.is_some_and(|p| f + 1 >= p))
+        })
+        .collect()
+}
+
+/// DCS reads 105, 205 and 11 after 8 and 108 in every frame from the one in which
+/// the ground first pushes back, whatever the start kind: from the first frame of
+/// a ground start, and in the air start only once it has fallen to the ground.
+#[test]
+fn the_ground_params_follow_ground_contact_in_the_traces() {
+    for name in [
+        "cold.log",
+        "hot.log",
+        "air.log",
+        "air-wind.log",
+        "air-contact.log",
+        "axis-commands.log",
+        "key-commands.log",
+    ] {
+        let frames = tails_and_contact(name);
+        for &(f, reads, contact) in &frames {
+            assert_eq!(reads, contact, "{name} frame {f}");
+        }
+        let any = frames.iter().any(|&(_, reads, _)| reads);
+        assert_eq!(
+            any,
+            !name.starts_with("air") || name == "air-contact.log",
+            "{name}"
+        );
+    }
+    let contact = tails_and_contact("air-contact.log");
+    let first = contact.iter().find(|&&(_, reads, _)| reads).unwrap();
+    assert_eq!(first.0, 14215);
+    assert!(contact.iter().any(|&(f, reads, _)| f < 14215 && !reads));
+}
+
+/// `FakeDcs` reads [`GROUND_TAIL`] in exactly the frames its snapshot puts on the
+/// ground, whatever the start kind.
+#[test]
+fn fake_dcs_reads_the_ground_params_only_on_the_ground() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (kind, _) in KINDS {
+        let mut snap = probe_snapshot(kind);
+        let mut dcs = FakeDcs::new(&HOST);
+        dcs.spawn(c"C:\\Mods\\T", kind, &snap, 200.0);
+        for on_ground in [false, false, true, true, false] {
+            snap.on_ground = on_ground;
+            take();
+            dcs.frame(&snap, 0.006);
+            let ids = PARAMS.lock().unwrap().clone();
+            let last = ids.iter().rposition(|&id| id == 108).unwrap();
+            let want: &[u32] = if on_ground { &GROUND_TAIL } else { &[] };
+            assert_eq!(&ids[last + 1..], want, "{kind:?}, on_ground {on_ground}");
+        }
+        take();
+        dcs.release();
     }
 }
