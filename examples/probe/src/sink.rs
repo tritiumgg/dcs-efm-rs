@@ -5,13 +5,16 @@
 //! at once after `ed_fm_release`, and writes the full one to the file. A line that
 //! does not fit is dropped and counted; the writer writes the count in an `X` line.
 //!
-//! A failed file write loses its batch, which may hold `E` lines. The writer then
-//! drops the lines appended since (they may use those schemas), counts them as
-//! dropped, and marks the schemas lost; the next [`Sink::call_line`] tells its writer
-//! to forget them, so each schema's `E` line is written again, under a new number,
-//! before its next `C` line.
+//! A failed file write loses its batch, which may hold `E` lines. The writer cuts the
+//! file back to its length before the batch, so no partial line stays, drops the
+//! `C` lines appended since (they may use the lost schemas) and counts them in the
+//! next `X` line, and marks the schemas lost; the next [`Sink::call_line`] tells its
+//! writer to forget them, so each schema's `E` line is written again, under a new
+//! number, before its next `C` line. If the file cannot be cut back, the writer stops
+//! writing to it.
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{self, Write};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,6 +24,30 @@ pub const BUFFER_BYTES: usize = 8 << 20;
 pub const SWAP_EVERY: Duration = Duration::from_millis(200);
 /// How often the writer writes a `K` line.
 pub const COUNTS_EVERY: Duration = Duration::from_secs(10);
+
+/// The log file: written at its end, and cut back after a failed write.
+pub trait LogFile: Write {
+    /// The file's length in bytes.
+    fn end(&mut self) -> io::Result<u64>;
+    /// Cuts the file to `len` bytes.
+    fn cut_to(&mut self, len: u64) -> io::Result<()>;
+}
+
+impl LogFile for File {
+    fn end(&mut self) -> io::Result<u64> {
+        Ok(self.metadata()?.len())
+    }
+    fn cut_to(&mut self, len: u64) -> io::Result<()> {
+        self.set_len(len)
+    }
+}
+
+/// Lines in `data` that start with `C,`.
+fn call_lines(data: &[u8]) -> u64 {
+    data.split(|&b| b == b'\n')
+        .filter(|l| l.starts_with(b"C,"))
+        .count() as u64
+}
 
 struct Active {
     data: Vec<u8>,
@@ -98,16 +125,18 @@ impl Sink {
     /// after each buffer. Runs until the process ends.
     pub fn run_writer(
         &self,
-        mut file: impl Write,
+        mut file: impl LogFile,
         cap: usize,
         mut trailer: impl FnMut(&mut Vec<u8>, u64, bool),
     ) -> ! {
         let mut spare = Vec::with_capacity(cap);
         let mut tail = Vec::with_capacity(64 << 10);
         let mut last_counts = Instant::now();
+        let mut broken = false;
         loop {
             self.write_batch(
                 &mut file,
+                &mut broken,
                 &mut spare,
                 &mut tail,
                 &mut last_counts,
@@ -117,9 +146,12 @@ impl Sink {
     }
 
     /// One turn of the writer loop: waits, swaps buffers and writes the full one.
+    /// `broken` is set when a failed write could not be cut back; nothing is written
+    /// after that.
     fn write_batch(
         &self,
-        file: &mut impl Write,
+        file: &mut impl LogFile,
+        broken: &mut bool,
         spare: &mut Vec<u8>,
         tail: &mut Vec<u8>,
         last_counts: &mut Instant,
@@ -143,17 +175,29 @@ impl Sink {
         }
         tail.clear();
         trailer(tail, dropped, counts_due);
-        // A write error loses this batch; nothing better is possible in DCS.
-        if file.write_all(spare).is_err() {
+        if !*broken {
+            // A write error loses this batch; nothing better is possible in DCS. A
+            // write may stop partway through a line, so the file is cut back.
+            let ok = file.end().and_then(|start| {
+                let r = file.write_all(spare).and_then(|()| file.write_all(tail));
+                if r.is_err() {
+                    file.cut_to(start).inspect_err(|_| *broken = true)?;
+                }
+                r
+            });
+            if ok.is_err() {
+                let mut a = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+                // The tail's X line may be lost, so its count is carried on.
+                a.dropped += dropped + call_lines(&a.data);
+                a.data.clear();
+                a.schemas_lost = true;
+            }
+            if release && !*broken {
+                let _ = file.flush();
+            }
+        } else {
             let mut a = self.active.lock().unwrap_or_else(PoisonError::into_inner);
-            let lines = a.data.iter().filter(|&&b| b == b'\n').count();
-            a.dropped += lines as u64;
-            a.data.clear();
-            a.schemas_lost = true;
-        }
-        let _ = file.write_all(tail);
-        if release {
-            let _ = file.flush();
+            a.dropped += dropped + call_lines(spare);
         }
         spare.clear();
     }
@@ -178,27 +222,76 @@ mod tests {
         assert_eq!(a.data.capacity(), 16);
     }
 
-    /// Fails every write while `fail` is set; else appends to `out`.
-    struct Flaky {
-        fail: bool,
+    /// A log file in memory. While `accept` is `Some(n)`, it takes `n` more bytes,
+    /// then appends a call line to `sink` and fails, as a full disk would.
+    struct Flaky<'a> {
         out: Vec<u8>,
+        accept: Option<usize>,
+        sink: &'a Sink,
+        cut_fails: bool,
     }
 
-    impl Write for Flaky {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            if self.fail {
-                return Err(std::io::Error::other("disk full"));
+    impl Write for Flaky<'_> {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            match self.accept {
+                None => {
+                    self.out.extend_from_slice(b);
+                    Ok(b.len())
+                }
+                Some(0) => {
+                    self.sink.call_line(|w, _| w.write_str("C,1,0,0,1,9\n"));
+                    self.sink
+                        .call_line(|w, _| w.write_str("E,9,release,|\nC,2,0,0,1,9\n"));
+                    Err(io::Error::other("disk full"))
+                }
+                Some(n) => {
+                    let n = n.min(b.len());
+                    self.out.extend_from_slice(&b[..n]);
+                    self.accept = Some(self.accept.unwrap_or(0) - n);
+                    Ok(n)
+                }
             }
-            self.out.extend_from_slice(b);
-            Ok(b.len())
         }
-        fn flush(&mut self) -> std::io::Result<()> {
+        fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
     }
 
+    impl LogFile for Flaky<'_> {
+        fn end(&mut self) -> io::Result<u64> {
+            Ok(self.out.len() as u64)
+        }
+        fn cut_to(&mut self, len: u64) -> io::Result<()> {
+            if self.cut_fails {
+                return Err(io::Error::other("cannot cut"));
+            }
+            self.out.truncate(len as usize);
+            Ok(())
+        }
+    }
+
+    fn trailer(t: &mut Vec<u8>, dropped: u64, _: bool) {
+        if dropped > 0 {
+            t.extend_from_slice(format!("X,{dropped}\n").as_bytes());
+        }
+    }
+
+    /// Runs one writer turn at once.
+    fn turn(s: &Sink, file: &mut Flaky<'_>, broken: &mut bool) {
+        let (mut spare, mut tail) = (Vec::with_capacity(1 << 10), Vec::new());
+        s.release();
+        s.write_batch(
+            file,
+            broken,
+            &mut spare,
+            &mut tail,
+            &mut Instant::now(),
+            &mut trailer,
+        );
+    }
+
     #[test]
-    fn after_a_failed_write_each_schema_is_written_again() {
+    fn after_a_failed_write_the_file_is_cut_back_and_each_schema_written_again() {
         use crate::format::{Schemas, Stamp};
         use dcs_efm::{Arg, CallRecord, Export};
 
@@ -224,29 +317,51 @@ mod tests {
             });
         };
         let s = Sink::new(1 << 10);
+        let mut broken = false;
         let mut file = Flaky {
-            fail: true,
-            out: Vec::new(),
+            out: b"H\n".to_vec(),
+            accept: None,
+            sink: &s,
+            cut_fails: false,
         };
-        let (mut spare, mut tail) = (Vec::with_capacity(1 << 10), Vec::new());
-        let mut last = Instant::now();
-        let mut trailer = |t: &mut Vec<u8>, dropped: u64, _: bool| {
-            if dropped > 0 {
-                t.extend_from_slice(format!("X,{dropped}\n").as_bytes());
-            }
-        };
-        s.release();
-        // The batch with schema 1's E line is lost; the next call writes it again
-        // as schema 2.
         call(&s);
-        s.write_batch(&mut file, &mut spare, &mut tail, &mut last, &mut trailer);
-        file.fail = false;
+        turn(&s, &mut file, &mut broken);
+        // The next batch, with a new schema, stops partway; two call lines (one with
+        // an E line) arrive while it is written.
+        s.line(|w| w.write_str("S,1,0,skipped=1\n"));
+        file.accept = Some(5);
+        turn(&s, &mut file, &mut broken);
+        file.accept = None;
         call(&s);
-        s.release();
-        s.write_batch(&mut file, &mut spare, &mut tail, &mut last, &mut trailer);
+        turn(&s, &mut file, &mut broken);
+        assert!(!broken);
         assert_eq!(
             String::from_utf8(file.out).unwrap(),
-            "E,2,simulate,dt,|\nC,1,0,0,1,2,0.006\n"
+            "H\nE,1,simulate,dt,|\nC,1,0,0,1,1,0.006\n\
+             E,2,simulate,dt,|\nC,1,0,0,1,2,0.006\nX,2\n"
         );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_cut_back_is_not_written_again() {
+        let s = Sink::new(1 << 10);
+        let mut broken = false;
+        let mut file = Flaky {
+            out: Vec::new(),
+            accept: Some(3),
+            sink: &s,
+            cut_fails: true,
+        };
+        s.line(|w| w.write_str("S,1,0,skipped=1\n"));
+        turn(&s, &mut file, &mut broken);
+        assert!(broken);
+        file.accept = None;
+        s.line(|w| w.write_str("S,2,0,skipped=1\n"));
+        turn(&s, &mut file, &mut broken);
+        assert_eq!(file.out, b"S,1");
+        // Drops are still counted: the two call lines and one more.
+        s.call_line(|w, _| w.write_str("C,3,0,0,1,9\n"));
+        turn(&s, &mut file, &mut broken);
+        assert_eq!(s.active.lock().unwrap().dropped, 3);
     }
 }

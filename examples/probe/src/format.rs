@@ -33,11 +33,14 @@
 //!   call. The values follow, inputs then outputs, one per name of the schema.
 //! - `K`: calls per export since load, every 10 s and after `ed_fm_release`. Exports
 //!   not yet called are left out.
-//! - `X`: lines dropped since the last `X` line, because the buffer was full or a
-//!   file write failed. A new schema's `E` line and the `C` line after it are dropped
-//!   together and count as one. A failed file write loses its whole batch, uncounted;
-//!   the probe then writes each schema's `E` line again before its next `C` line, so
-//!   the log still parses, but the calls in the lost batch are gone.
+//! - `X`: lines dropped since the last `X` line. A line is dropped when the buffer is
+//!   full, and the `C` lines appended while a file write fails are dropped too. A new
+//!   schema's `E` line and the `C` line after it count as one. A failed file write
+//!   loses its whole batch, uncounted: the probe cuts the file back to its length
+//!   before the batch, so no partial line stays, and writes each schema's `E` line
+//!   again before its next `C` line, so the log still parses, but the calls in the
+//!   lost batch are gone. If the file cannot be cut back, the probe writes nothing
+//!   more to it.
 //! - `P`: a panic the binding caught in that export; `panics` counts them since load.
 //! - `S`: sampled calls not written in the frame that this frame's `ed_fm_simulate`
 //!   ends, because the frame passed the probe's per-frame cap.
