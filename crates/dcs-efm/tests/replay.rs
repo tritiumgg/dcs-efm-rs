@@ -235,8 +235,12 @@ impl Efm for Rec {
 
 static HOST: Host<Rec> = Host::new();
 
+/// Tests that use `HOST` and `SEEN` hold this for their whole body.
+static LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn replay_calls_each_export_with_its_raw_inputs() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let log = "H,format=1,probe=0.1.0,dcs_efm=0.1.0,ed_header=r,install_path=~,cfg_path=a,pre_init=0\n\
 C,1,0,0,1,ed_fm_set_plugin_data_install_path,path=\\Mods\\P%2C1,|\n\
 C,2,0,0,1,ed_fm_configure,cfg_path=a,|\n\
@@ -289,6 +293,7 @@ K,1,1,ed_fm_simulate=1\n";
 
 #[test]
 fn replay_rejects_a_call_with_a_missing_input_and_names_its_line() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let e = replay::replay(&HOST, "X,1,1,dropped=0\nC,1,0,0,1,ed_fm_simulate,|\n").unwrap_err();
     assert_eq!(e.line, 2);
     assert!(e.message.contains("dt"), "{}", e.message);
@@ -578,6 +583,7 @@ fn schema_lines_name_the_values_of_later_call_lines() {
 
 #[test]
 fn a_call_line_without_its_schema_line_is_an_error_naming_the_line() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let log = "H,format=2,probe=a,dcs_efm=a,ed_header=a,install_path=~,cfg_path=~,pre_init=0\n\
 E,1,simulate,dt,|\n\
 C,1,0,0,1,1,0.006\n\
@@ -595,6 +601,7 @@ C,2,0,1,1,2,8,0.0\n";
 
 #[test]
 fn a_format_2_log_replays() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     SEEN.lock().unwrap().clear();
     let n = replay::replay(&HOST, FRAME_2_FORMAT_2).unwrap();
     let seen = std::mem::take(&mut *SEEN.lock().unwrap());
