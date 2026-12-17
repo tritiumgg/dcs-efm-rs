@@ -47,8 +47,10 @@ fn the_step_profile_widens_the_logged_window() {
             .and_then(|mut d| d.next())
             .and_then(|e| std::fs::read_to_string(e.ok()?.path()).ok())
             .unwrap_or_default();
-        let releases = text.matches("ed_fm_release").count();
-        if (releases >= 2 && text.ends_with('\n')) || Instant::now() > deadline {
+        // The writer ends each batch after a release with a K line.
+        let last = text.lines().last().unwrap_or("");
+        if (last.starts_with("K,") && last.contains("ed_fm_release=2")) || Instant::now() > deadline
+        {
             break text;
         }
         std::thread::sleep(Duration::from_millis(20));

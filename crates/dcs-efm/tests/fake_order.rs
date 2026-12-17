@@ -526,10 +526,13 @@ fn the_ground_params_stop_after_liftoff_in_the_trace() {
 /// whether it reads [`GROUND_TAIL`]: each is 1, 4 or 7 mod 10.
 const CONTACT_GRID: [u64; 3] = [1, 4, 7];
 
-/// A probe that lifts itself off in small steps and once fast (`probe-hot-steps`,
-/// the lift mode's step profile). It is level within 0.01 rad at the slow stops
-/// (1214, 1691, 1704, 6444) and tilted up to 0.065 rad at the fast ones (761,
-/// 5131).
+/// A probe that lifts itself off several times (`probe-hot-steps`, the lift mode's
+/// step profile). The reads stop after a bounce at the spawn (177), a jump at
+/// 0.73 m/s at the first commanded move (761), a small rebound while it sits on its
+/// wheels (1214), a slow lift-off (1691, and 1704 after reading again in
+/// 1694-1703), a climb at 0.93 m/s (5131), and a bounce after the last touchdown
+/// (6444). It is level within 0.01 rad at 1214, 1691, 1704 and 6444, and within
+/// 0.065 rad at 761 and 5131.
 /// The frames each candidate rule predicts disagree with the trace, each at a
 /// named frame:
 ///

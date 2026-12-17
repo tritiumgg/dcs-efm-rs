@@ -179,7 +179,7 @@ const FRAME_DRAW_TAIL: [u32; 2] = [8, 108];
 /// first step the ground pushed on at touchdown, in every frame to the end of the
 /// cut (2267), also through the steps the ground did not push on as the probe
 /// settled (2208-2211, 2213-2214, 2216-2217) [seen in DCS 2.9.33.31054:
-/// `hot-lift.log`]. A probe that lifted off in small steps stopped it 2 to 16
+/// `hot-lift.log`]. A probe that left the ground six times, slowly and fast, stopped it 2 to 16
 /// frames after its last pushed step, at rises of 0.04 mm to 16 mm and up speeds
 /// of 0.002 to 0.89 m/s, and once read it again in frames 1694-1703 with no pushed
 /// step. Every start and stop is in a frame 1, 4 or 7 mod 10 after the spawn's

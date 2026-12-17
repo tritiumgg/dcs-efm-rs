@@ -20,13 +20,21 @@
 //! The step profile lifts the probe in small steps, then fast, so a log shows where
 //! ground contact ends for each. Until [`STEP_T_LIFT_S`] it pushes up with
 //! [`GROUND_SHARE`] of the weight and levels the probe, which stays on the ground;
-//! the rest height is taken there. It then follows [`STEP_SEGMENTS`] from the rest
-//! height: a slow climb with holds, a descent to the rest height, a settle on the
+//! the rest height is taken there, under that share of the weight. It then follows
+//! [`STEP_SEGMENTS`] from the rest height: a slow climb with holds, a descent to the rest height, a settle on the
 //! ground, a fast climb, a hold and a descent. Each move speeds up and slows down at
 //! [`STEP_ACCEL`]. In the last descent, once the height is within [`LANDED_M`] of the
 //! rest height, the loads are zero for the rest of the spawn. At [`STEP_T_END_S`]
 //! the loads go to zero whatever the phase. While this profile is armed, the probe
 //! logs every call for [`STEP_LOG_FRAMES`] frames ([`Lift::log_frames`]).
+//!
+//! Limit: the rest height is taken with the wheels carrying only part of the
+//! weight, so it sits below the height at which the probe rests on its wheels under
+//! its full weight. In DCS 2.9.33.31054 the rest height was 1.219 m and the probe
+//! sat at about 1.37 m on its wheels, so the 0.05 and 0.1 m holds stayed on the
+//! ground, the probe left it only near the 0.2 m hold, and the last descent never
+//! came within [`LANDED_M`] of the rest height: the loads ran until
+//! [`STEP_T_END_S`] [seen in DCS 2.9.33.31054: `fixtures/dcs/hot-steps.log`].
 
 use dcs_efm::axes::G;
 use dcs_efm::{Loads, MassState, StartKind, Surface, Vec3, WorldState};
@@ -61,8 +69,8 @@ pub const STEP_ACCEL: f64 = 1.0;
 /// Step profile: model time after which the loads are zero in any phase, s. Test
 /// value.
 pub const STEP_T_END_S: f64 = 45.0;
-/// Frames after the start call in which the probe logs every call while the step
-/// profile is armed: 48 s at a 0.006 s step. Test value.
+/// Frames after the spawn's `ed_fm_configure` in which the probe logs every call
+/// while the step profile is armed: 48 s at a 0.006 s step. Test value.
 pub const STEP_LOG_FRAMES: u64 = 8_000;
 
 /// One part of the step profile.
@@ -344,7 +352,8 @@ impl Lift {
         self.profile
     }
 
-    /// Frames after the start call in which the probe logs every call:
+    /// Frames after the spawn's `ed_fm_configure` in which the probe logs every
+    /// call, set at the start call:
     /// [`STEP_LOG_FRAMES`] while the step profile is armed, else
     /// [`FULL_FRAMES`](crate::FULL_FRAMES).
     pub fn log_frames(&self) -> u64 {
