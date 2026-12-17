@@ -41,6 +41,7 @@ use core::ffi::c_char;
 use core::fmt;
 use core::ptr::null_mut;
 use core::str::FromStr;
+use std::collections::HashMap;
 use std::ffi::CString;
 
 use crate::abi::{
@@ -367,7 +368,7 @@ fn schema(f: &[&str]) -> Result<Schema, String> {
 /// Reads a log's lines in order, keeping the schemas its `E` lines define.
 #[derive(Clone, Debug, Default)]
 pub struct Parser {
-    schemas: Vec<Schema>,
+    schemas: HashMap<u32, Schema>,
 }
 
 impl Parser {
@@ -383,18 +384,17 @@ impl Parser {
         match f[0] {
             "E" => {
                 let s = schema(&f)?;
-                if self.schemas.iter().any(|x| x.number == s.number) {
+                if self.schemas.contains_key(&s.number) {
                     return Err(format!("schema {} defined twice", s.number));
                 }
-                self.schemas.push(s.clone());
+                self.schemas.insert(s.number, s.clone());
                 Ok(Line::Schema(s))
             }
             "C" if f.len() >= 6 && !f[5].starts_with("ed_fm_") => {
                 let number: u32 = int(f[5], "schema")?;
                 let s = self
                     .schemas
-                    .iter()
-                    .find(|x| x.number == number)
+                    .get(&number)
                     .ok_or_else(|| format!("schema {number} has no E line before it"))?;
                 let values = &f[6..];
                 let n = s.inputs.len() + s.outputs.len();

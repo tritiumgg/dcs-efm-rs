@@ -24,7 +24,8 @@
 //!   `schema` numbers schemas from 1 in order of first use. An export has one schema
 //!   per set of names; a null pointer input can change them (`info=~` in place of the
 //!   fields it points to). A schema's `E` line comes before its first `C` line, and
-//!   no number is defined twice in one log.
+//!   no number is defined twice in one log. After a failed file write, the probe
+//!   writes each schema again under a new number.
 //! - `C`: one call. `seq` counts every call since load, written or not. `t_ns` is
 //!   nanoseconds since the DLL's first call, written or not. `frame` counts
 //!   `ed_fm_simulate` calls since load; a frame's calls carry its number and its
@@ -32,8 +33,11 @@
 //!   call. The values follow, inputs then outputs, one per name of the schema.
 //! - `K`: calls per export since load, every 10 s and after `ed_fm_release`. Exports
 //!   not yet called are left out.
-//! - `X`: lines dropped because the buffer was full since the last `X` line. A new
-//!   schema's `E` line and the `C` line after it are dropped together and count as one.
+//! - `X`: lines dropped since the last `X` line, because the buffer was full or a
+//!   file write failed. A new schema's `E` line and the `C` line after it are dropped
+//!   together and count as one. A failed file write loses its whole batch, uncounted;
+//!   the probe then writes each schema's `E` line again before its next `C` line, so
+//!   the log still parses, but the calls in the lost batch are gone.
 //! - `P`: a panic the binding caught in that export; `panics` counts them since load.
 //! - `S`: sampled calls not written in the frame that this frame's `ed_fm_simulate`
 //!   ends, because the frame passed the probe's per-frame cap.
@@ -194,6 +198,12 @@ impl Schemas {
             slots: [[FREE; MAX_SCHEMAS_PER_EXPORT]; EXPORTS.len()],
             next: 1,
         }
+    }
+
+    /// Forgets every schema, so each is written again, under a new number, before its
+    /// next call. Numbers already used stay used.
+    pub fn forget(&mut self) {
+        self.slots = [[FREE; MAX_SCHEMAS_PER_EXPORT]; EXPORTS.len()];
     }
 
     /// Writes the call's `E` line if its schema is new, then its `C` line. The schema

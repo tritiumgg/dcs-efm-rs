@@ -48,8 +48,8 @@ pub const SAMPLE_EVERY: u64 = 100;
 /// of DCS 2.9.33 (raw log, not a fixture), the loading frame, 11.7 s before the first
 /// `ed_fm_simulate`, held 4,325 sampled calls (3,876 of them `ed_fm_get_param`)
 /// [seen in DCS 2.9.33]; no test covers it. The cap keeps 2x margin over it. The cap
-/// sizes nothing: at about 70 bytes per line (format 1; format 2 lines are shorter), a full frame is about 0.7 MB of the
-/// 8 MB log buffer ([`sink::BUFFER_BYTES`]).
+/// sizes nothing: at about 70 bytes per line (format 1; format 2 lines are shorter),
+/// a full frame is about 0.7 MB of the 8 MB log buffer ([`sink::BUFFER_BYTES`]).
 pub const MAX_SAMPLED_PER_FRAME: u64 = 10_000;
 
 /// Exports whose every call is written: life cycle, input, fuel set, damage, flags and
@@ -201,6 +201,21 @@ fn redacted_path<'a>(rec: &CallRecord<'a>) -> Option<[(&'static str, Arg<'a>); 1
     }
 }
 
+/// Writes a call in format 2, first forgetting every schema if a file write lost
+/// some ([`Sink::call_line`]).
+fn write_call(
+    schemas: &mut Schemas,
+    w: &mut dyn core::fmt::Write,
+    lost: bool,
+    stamp: Stamp,
+    rec: &CallRecord<'_>,
+) -> core::fmt::Result {
+    if lost {
+        schemas.forget();
+    }
+    schemas.write_call(w, stamp, rec)
+}
+
 /// The probe's flight model: neutral answers everywhere (zero loads, no mass change,
 /// every parameter 0, no balance).
 pub struct Probe;
@@ -278,9 +293,9 @@ impl Efm for Probe {
                         args: &args,
                         ..*rec
                     };
-                    sink.line(|w| schemas.write_call(w, stamp, &rec));
+                    sink.call_line(|w, lost| write_call(&mut schemas, w, lost, stamp, &rec));
                 }
-                None => sink.line(|w| schemas.write_call(w, stamp, rec)),
+                None => sink.call_line(|w, lost| write_call(&mut schemas, w, lost, stamp, rec)),
             }
         }
         if rec.panicked {
