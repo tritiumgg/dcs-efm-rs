@@ -256,17 +256,19 @@ pub struct BodyState {
     pub rate: Vec3,
     /// Angular acceleration, rad/s2.
     pub angular_accel: Vec3,
-    /// Angle of attack as DCS gives it, rad: `atan2(w, u)` of the body velocity,
-    /// positive with the airflow from below [seen in DCS 2.9.33:
-    /// `fixtures/dcs/cold.log`, `air.log`]. Below about 1 m/s it does not
-    /// follow the velocity [seen in DCS 2.9.33: `cold.log`]. Whether the velocity is
-    /// relative to the ground or the air is \[unverified\]: every traced spawn but `air-wind.log` had no wind.
+    /// Angle of attack as DCS gives it, rad: `atan2(w, u)` of the body air
+    /// velocity (`velocity - wind`), positive with the airflow from below [seen in
+    /// DCS 2.9.33: `fixtures/dcs/cold.log`, `air.log`, `air-wind.log`]. In the
+    /// spawn frame DCS ignores the wind, and in the first frame after it uses
+    /// approximately the previous call's wind (within 1e-6 rad) [seen in DCS
+    /// 2.9.33: `air-wind.log`]. Below about
+    /// 1 m/s it does not follow the velocity [seen in DCS 2.9.33: `cold.log`].
     pub aoa: f64,
-    /// Angle of sideslip as DCS gives it, rad: `asin(v / |V|)` of the body velocity,
-    /// positive with the airflow from the right [seen in DCS 2.9.33:
-    /// `fixtures/dcs/cold.log`]. Below about 1 m/s it does not follow the
-    /// velocity [seen in DCS 2.9.33: `cold.log`]. Whether the velocity is relative to
-    /// the ground or the air is \[unverified\]: every traced spawn but `air-wind.log` had no wind.
+    /// Angle of sideslip as DCS gives it, rad: `asin(v / |V|)` of the body air
+    /// velocity (`velocity - wind`), positive with the airflow from the right [seen
+    /// in DCS 2.9.33: `fixtures/dcs/cold.log`, `air-wind.log`], with the same
+    /// spawn-frame exceptions as [`aoa`](Self::aoa). Below about 1 m/s it does not
+    /// follow the velocity [seen in DCS 2.9.33: `cold.log`].
     pub aos: f64,
 }
 

@@ -204,6 +204,74 @@ fn aoa_and_aos_follow_the_body_velocity() {
     }
 }
 
+/// `(aoa, aos, V)` of a velocity in DCS body axes: aoa = `atan2(-vy, vx)`,
+/// aos = `asin(vz / V)`, with V the speed.
+fn aero_angles(v: [f64; 3]) -> (f64, f64, f64) {
+    let s = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    ((-v[1]).atan2(v[0]), (v[2] / s).asin(), s)
+}
+
+#[test]
+fn aoa_and_aos_use_the_air_velocity() {
+    let all = calls(&fixture("air-wind.log"));
+
+    // The mission has wind, so ground and air velocity differ.
+    let mut atmospheres = 0;
+    for c in all.iter().filter(|c| c.export == Export::SetAtmosphere) {
+        let w = [f(c, "wind_vx"), f(c, "wind_vy"), f(c, "wind_vz")];
+        assert!(w[0].hypot(w[1]).hypot(w[2]) > 20.0, "wind {w:?}");
+        atmospheres += 1;
+    }
+    assert!(atmospheres >= 200, "{atmospheres} atmosphere calls");
+
+    let body: Vec<&Call> = all
+        .iter()
+        .filter(|c| c.export == Export::SetCurrentStateBodyAxis)
+        .collect();
+    let spawn_frame = body[0].frame;
+    let wind = |c: &Call| [f(c, "wind_vx"), f(c, "wind_vy"), f(c, "wind_vz")];
+    let (mut spawn, mut n, mut max_aos) = (0, 0, 0f64);
+    for (i, c) in body.iter().enumerate() {
+        let v = [f(c, "vx"), f(c, "vy"), f(c, "vz")];
+        let (aoa, aos) = (
+            f(c, "common_angle_of_attack"),
+            f(c, "common_angle_of_slide"),
+        );
+        let (g_aoa, g_aos, _) = aero_angles(v);
+        if c.frame == spawn_frame {
+            // In the spawn frame, the angles ignore the wind.
+            assert!((aoa - g_aoa).abs() < 1e-9 && (aos - g_aos).abs() < 1e-9);
+            spawn += 1;
+            continue;
+        }
+        // DCS subtracts this call's wind, except in the first frame after the
+        // spawn, where it subtracts approximately the wind of the call before.
+        let w = if c.frame == spawn_frame + 1 {
+            let own = wind(c);
+            let (o_aoa, o_aos, _) = aero_angles([v[0] - own[0], v[1] - own[1], v[2] - own[2]]);
+            let own_err = (aoa - o_aoa).abs().max((aos - o_aos).abs());
+            assert!(own_err > 1e-4, "seq {}: own wind fits ({own_err})", c.seq);
+            wind(body[i - 1])
+        } else {
+            wind(c)
+        };
+        let (a_aoa, a_aos, s) = aero_angles([v[0] - w[0], v[1] - w[1], v[2] - w[2]]);
+        assert!(s >= AERO_MIN_SPEED, "air speed {s}");
+        let err = (aoa - a_aoa).abs().max((aos - a_aos).abs());
+        assert!(err < 1e-6, "seq {}: air velocity misses by {err}", c.seq);
+        assert!(
+            (aos - g_aos).abs() > 0.1,
+            "seq {}: ground velocity fits aos",
+            c.seq
+        );
+        max_aos = max_aos.max(aos);
+        n += 1;
+    }
+    assert_eq!(spawn, 2, "two body-axis calls in the spawn frame");
+    assert!(n >= 199, "{n} body-axis calls after the spawn frame");
+    assert!(max_aos > 0.5, "the crosswind gives a large aos: {max_aos}");
+}
+
 // ---- (d) Axis commands ----
 
 #[test]
