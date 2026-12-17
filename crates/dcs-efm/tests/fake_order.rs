@@ -355,22 +355,46 @@ fn the_ground_params_follow_ground_contact_in_the_traces() {
     assert!(contact.iter().any(|&(f, reads, _)| f < 14215 && !reads));
 }
 
-/// One frame of `hot-lift.log` after the spawn frame, main thread.
+/// One frame of a probe log after the spawn frame, on the configure's thread.
 struct LiftFrame {
     frame: u64,
     /// `ed_fm_set_current_state` py minus `ed_fm_set_surface` h, m.
     height: f64,
+    /// `ed_fm_set_current_state` vy, m/s.
+    up_speed: f64,
+    /// Nanoseconds since the DLL's first call, at the frame's `ed_fm_simulate`.
+    t_ns: u64,
+    /// Roll and pitch, rad: the heights of the body's right (z) and forward (x)
+    /// unit vectors in world axes, as angles.
+    roll: f64,
+    pitch: f64,
     /// The tail after 8 and 108 is [`GROUND_TAIL`] (else empty).
     reads: bool,
-    /// The ground's share of this frame's step, m/s2: the next frame's
-    /// `ed_fm_set_current_state` ay, which describes this step, minus the probe's
-    /// force of this step (`ed_fm_add_local_force`, rotated to DCS world axes) over
-    /// the mass, minus gravity. `None` for the last frame of a cut range.
-    push: Option<f64>,
+    /// The ground's share of the step that ends in this frame, m/s2: this frame's
+    /// `ed_fm_set_current_state` ay minus the probe's force read in this frame
+    /// (`ed_fm_add_local_force`, rotated to DCS world axes) over the mass, minus
+    /// gravity. This frame's ay is the velocity change since the last frame's state
+    /// over dt, and the force read in this frame drives that step: in the air the
+    /// two agree to 1e-4 m/s2.
+    push: f64,
 }
 
-fn lift_frames() -> Vec<LiftFrame> {
-    let log = std::fs::read_to_string(Path::new(FIXTURES).join("hot-lift.log")).unwrap();
+impl LiftFrame {
+    /// The ground pushes on this frame's step, by more than numerical noise.
+    fn pushed(&self) -> bool {
+        self.push.abs() > PUSH_NOISE
+    }
+}
+
+/// Largest |push| in a frame with no ground contact, m/s2: in the air the push is
+/// within 1e-4 of 0 (`hot-lift.log` frames 360-440, `hot-steps.log` frames
+/// 5118-5135).
+const PUSH_NOISE: f64 = 0.001;
+
+/// The frames of a one-spawn probe log after the spawn frame, on the configure's
+/// thread, with the frame of the spawn's `ed_fm_configure`.
+fn lift_frames(name: &str) -> (u64, Vec<LiftFrame>) {
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join(name)).unwrap();
     let calls: Vec<Call> = parse(&log)
         .unwrap()
         .into_iter()
@@ -390,62 +414,61 @@ fn lift_frames() -> Vec<LiftFrame> {
         .map(|c| c.frame)
         .collect();
     frames.dedup();
-    let in_frame = |f: u64| -> Vec<&Call> {
-        calls
-            .iter()
-            .filter(|c| c.frame == f && c.thread == thread)
-            .collect()
-    };
     let last = |frame: &[&Call], e: Export| -> Call {
         (*frame.iter().rev().find(|c| c.export == e).unwrap()).clone()
     };
     let num = |c: &Call, name: &str| c.arg(name).unwrap().f64().unwrap();
-    frames
+    let mut by_frame: std::collections::BTreeMap<u64, Vec<&Call>> = Default::default();
+    for c in calls.iter().filter(|c| c.thread == thread) {
+        by_frame.entry(c.frame).or_default().push(c);
+    }
+    let out = frames
         .iter()
         .map(|&f| {
-            let frame = in_frame(f);
-            let t = tail(&frame);
-            assert!(t.is_empty() || t == GROUND_TAIL, "frame {f}: {t:?}");
-            let state = last(&frame, Export::SetCurrentState);
-            let surface = last(&frame, Export::SetSurface);
-            let push = frames.contains(&(f + 1)).then(|| {
-                let next = last(&in_frame(f + 1), Export::SetCurrentState);
-                let force = last(&frame, Export::AddLocalForce);
-                let out = |n: &str| force.out(n).unwrap().f64().unwrap();
-                let q = dcs_efm::Quat::new(
-                    num(&state, "quaternion_w"),
-                    num(&state, "quaternion_x"),
-                    num(&state, "quaternion_y"),
-                    num(&state, "quaternion_z"),
-                );
-                let world = q.rotate(dcs_efm::Vec3::new(out("x"), out("y"), out("z")));
-                let mass = num(&last(&frame, Export::SetCurrentMassState), "mass");
-                num(&next, "ay") - (world.y / mass - dcs_efm::axes::G)
-            });
+            let frame = &by_frame[&f];
+            let t = tail(frame);
+            assert!(t.is_empty() || t == GROUND_TAIL, "{name} frame {f}: {t:?}");
+            let state = last(frame, Export::SetCurrentState);
+            let surface = last(frame, Export::SetSurface);
+            let force = last(frame, Export::AddLocalForce);
+            let out = |n: &str| force.out(n).unwrap().f64().unwrap();
+            let q = dcs_efm::Quat::new(
+                num(&state, "quaternion_w"),
+                num(&state, "quaternion_x"),
+                num(&state, "quaternion_y"),
+                num(&state, "quaternion_z"),
+            );
+            let world = q.rotate(dcs_efm::Vec3::new(out("x"), out("y"), out("z")));
+            let mass = num(&last(frame, Export::SetCurrentMassState), "mass");
+            let up = |v: dcs_efm::Vec3| q.rotate(v).y.clamp(-1.0, 1.0).asin();
             LiftFrame {
                 frame: f,
                 height: num(&state, "py") - num(&surface, "h"),
+                up_speed: num(&state, "vy"),
+                t_ns: last(frame, Export::Simulate).t_ns,
+                roll: up(dcs_efm::Vec3::new(0.0, 0.0, 1.0)),
+                pitch: up(dcs_efm::Vec3::new(1.0, 0.0, 0.0)),
                 reads: t == GROUND_TAIL,
-                push,
+                push: num(&state, "ay") - (world.y / mass - dcs_efm::axes::G),
             }
         })
-        .collect()
+        .collect();
+    (spawn, out)
 }
 
 /// A ground-started probe that lifts itself off and lands again (the probe's lift
 /// mode, `probe-hot-lift`): DCS stops reading 105, 205 and 11 after 8 and 108 in
-/// the fourth frame after the last step the ground pushes on, while the aircraft
-/// is 0.19 m above its spawn height. It reads them again from the frame whose step
-/// the ground first pushes on at touchdown, and goes on reading them through later
-/// steps the ground does not push on.
+/// the third frame after the last step the ground pushes on, while the aircraft
+/// is 0.19 m above its spawn height. It reads them again from the frame before the
+/// first step the ground pushes on at touchdown, and goes on reading them through
+/// later steps the ground does not push on.
 ///
 /// `the_ground_params_follow_ground_contact_in_the_traces` does not take this
 /// fixture: its contact rule latches at the first acceleration that is not free
 /// fall, and the probe's lift force makes the acceleration in the air not free fall.
 #[test]
 fn the_ground_params_stop_after_liftoff_in_the_trace() {
-    let frames = lift_frames();
-    let pushed = |l: &LiftFrame| l.push.is_some_and(|p| p.abs() > 0.1);
+    let (_, frames) = lift_frames("hot-lift.log");
     let at = |f: u64| frames.iter().find(|l| l.frame == f).unwrap();
     let spawn_height = 0.95;
 
@@ -460,24 +483,25 @@ fn the_ground_params_stop_after_liftoff_in_the_trace() {
         assert_eq!(l.reads, !air, "frame {}", l.frame);
         if air {
             assert!(l.height > spawn_height + 0.19, "frame {}", l.frame);
-            assert!(!pushed(l), "frame {}: {:?}", l.frame, l.push);
+            assert!(!l.pushed(), "frame {}: {}", l.frame, l.push);
         }
     }
 
-    // Liftoff: the last pushed step is 347; the reads stop at 351.
+    // Liftoff: the last pushed step is 348; the reads stop at 351.
     let last_push = frames
         .iter()
-        .filter(|l| l.frame < 351 && pushed(l))
+        .filter(|l| l.frame < 351 && l.pushed())
         .map(|l| l.frame)
         .max();
-    assert_eq!(last_push, Some(347));
-    assert!((348..=350).all(|f| !pushed(at(f))));
+    assert_eq!(last_push, Some(348));
+    assert!((349..=351).all(|f| !at(f).pushed()));
     assert!((at(350).height - 1.138).abs() < 5e-4, "{}", at(350).height);
     assert!((at(351).height - 1.141).abs() < 5e-4, "{}", at(351).height);
 
-    // Touchdown: frame 2177's step is the first the ground pushes on, and frame
-    // 2177 reads the ground params again.
-    assert!(pushed(at(2177)), "{:?}", at(2177).push);
+    // Touchdown: frame 2177 reads the ground params again, and frame 2178's step
+    // is the first the ground pushes on.
+    assert!(!at(2177).pushed(), "{}", at(2177).push);
+    assert!(at(2178).pushed(), "{}", at(2178).push);
     assert!(
         (at(2176).height - 1.380).abs() < 5e-4,
         "{}",
@@ -492,10 +516,128 @@ fn the_ground_params_stop_after_liftoff_in_the_trace() {
     // After touchdown the reads go on through steps the ground does not push on.
     let unpushed: Vec<u64> = frames
         .iter()
-        .filter(|l| l.frame > 2177 && l.push.is_some() && !pushed(l))
+        .filter(|l| l.frame > 2178 && !l.pushed())
         .map(|l| l.frame)
         .collect();
-    assert_eq!(unpushed, [2207, 2208, 2209, 2210, 2212, 2213, 2215, 2216]);
+    assert_eq!(unpushed, [2208, 2209, 2210, 2211, 2213, 2214, 2216, 2217]);
+}
+
+/// The frames, counted from the spawn's `ed_fm_configure`, in which DCS changed
+/// whether it reads [`GROUND_TAIL`]: each is 1, 4 or 7 mod 10.
+const CONTACT_GRID: [u64; 3] = [1, 4, 7];
+
+/// A probe that lifts itself off in small steps and once fast (`probe-hot-steps`,
+/// the lift mode's step profile). It is level within 0.01 rad at the slow stops
+/// (1214, 1691, 1704, 6444) and tilted up to 0.065 rad at the fast ones (761,
+/// 5131).
+/// The frames each candidate rule predicts disagree with the trace, each at a
+/// named frame:
+///
+/// - a rise of about 1 cm since the last pushed step: the reads stop at frame
+///   1214, 0.04 mm above frame 1212, the last pushed step, and at frame 1691,
+///   0.6 mm above frame 1688;
+/// - an up speed past about 0.5 m/s: the reads stop at frame 1214 at 0.002 m/s and
+///   go on at frame 5130 at 0.89 m/s;
+/// - a height above about 0.19 m over the spawn height: frame 972, 0.43 m above
+///   it, reads them;
+/// - about 34 ms of wall time since the last pushed step: the reads stop at frame
+///   1214, 0.2 ms after frame 1212, and at frame 1704, 103 ms after frame 1688.
+///
+/// In this trace and in `hot-lift.log` and `air-contact.log`, every frame in which
+/// the reads start or stop is 1, 4 or 7 mod 10 after the spawn's
+/// `ed_fm_configure`.
+#[test]
+fn no_height_speed_or_time_rule_ends_the_ground_reads_in_the_step_trace() {
+    let (spawn, frames) = lift_frames("hot-steps.log");
+    let at = |f: u64| frames.iter().find(|l| l.frame == f).unwrap();
+    let ms = |a: u64, b: u64| (at(b).t_ns - at(a).t_ns) as f64 / 1e6;
+    let rise = |a: u64, b: u64| at(b).height - at(a).height;
+    let changes: Vec<u64> = frames
+        .windows(2)
+        .filter(|w| w[1].frame == w[0].frame + 1 && w[1].reads != w[0].reads)
+        .map(|w| w[1].frame)
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            177, 201, 761, 967, 1214, 1244, 1691, 1694, 1704, 4271, 5131, 6371, 6444, 6524
+        ]
+    );
+    for &f in &changes {
+        assert!(CONTACT_GRID.contains(&((f - spawn) % 10)), "frame {f}");
+    }
+    let tilt = |f: u64| at(f).roll.abs().max(at(f).pitch.abs());
+    for f in [1214, 1691, 1704, 6444] {
+        assert!(tilt(f) < 0.01, "frame {f}: {}", tilt(f));
+    }
+    for f in [761, 5131] {
+        assert!(tilt(f) < 0.065, "frame {f}: {}", tilt(f));
+    }
+
+    // Each stop and its last pushed step.
+    for (stop, last) in [
+        (177, 175),
+        (761, 758),
+        (1214, 1212),
+        (1691, 1688),
+        (5131, 5128),
+        (6444, 6442),
+    ] {
+        assert!(at(stop - 1).reads && !at(stop).reads, "frame {stop}");
+        assert!(at(last).pushed(), "frame {last}: {}", at(last).push);
+        assert!(
+            (last + 1..=stop).all(|f| !at(f).pushed()),
+            "frames {last}-{stop}"
+        );
+    }
+
+    // Rise since the last push.
+    assert!(rise(1212, 1214) < 1e-4, "{}", rise(1212, 1214));
+    assert!(rise(1688, 1691) < 1e-3, "{}", rise(1688, 1691));
+    // Up speed.
+    assert!(at(1214).up_speed < 0.003, "{}", at(1214).up_speed);
+    assert!(
+        at(5130).reads && at(5130).up_speed > 0.88,
+        "{}",
+        at(5130).up_speed
+    );
+    // Height.
+    assert!(
+        at(972).reads && at(972).height > 0.95 + 0.42,
+        "{}",
+        at(972).height
+    );
+    // Wall time since the last push.
+    assert!(ms(1212, 1214) < 1.0, "{}", ms(1212, 1214));
+    assert!(ms(1688, 1704) > 100.0, "{}", ms(1688, 1704));
+
+    // Frames 1694-1703 read them with no pushed step from frame 1689 to frame 1710.
+    assert!((1694..=1703).all(|f| at(f).reads));
+    assert!((1689..=1710).all(|f| !at(f).pushed()));
+}
+
+/// The changes in `hot-lift.log` and `air-contact.log` are on the same grid as in
+/// `hot-steps.log`.
+#[test]
+fn the_ground_reads_change_on_a_ten_frame_grid_in_the_traces() {
+    for (name, want) in [
+        ("hot-lift.log", &[351u64, 2177][..]),
+        ("air-contact.log", &[14215][..]),
+    ] {
+        let (spawn, frames) = lift_frames(name);
+        let changes: Vec<u64> = frames
+            .windows(2)
+            .filter(|w| w[1].frame == w[0].frame + 1 && w[1].reads != w[0].reads)
+            .map(|w| w[1].frame)
+            .collect();
+        assert_eq!(changes, want, "{name}");
+        for f in changes {
+            assert!(
+                CONTACT_GRID.contains(&((f - spawn) % 10)),
+                "{name} frame {f}"
+            );
+        }
+    }
 }
 
 /// `FakeDcs` reads [`GROUND_TAIL`] in exactly the frames its snapshot puts on the

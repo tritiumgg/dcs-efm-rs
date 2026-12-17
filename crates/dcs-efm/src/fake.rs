@@ -47,12 +47,17 @@ pub struct DcsSnapshot {
     pub post_count: usize,
     /// Whether DCS counts the aircraft as in contact with the ground in this
     /// frame. In such a frame DCS reads parameters 105, 205 and 11 at the end of
-    /// its reads, and in no other frame. In the traces this starts with the first
-    /// step the ground pushes on, holds through short stretches of steps it does
-    /// not push on, and ends a few frames after liftoff: in `hot-lift.log` the
-    /// last pushed step is frame 347 and the reads stop at frame 351 [seen in DCS
-    /// 2.9.33.31054: `cold.log`, `air-contact.log`, `hot-lift.log`]. The rule DCS
-    /// uses to end it is \[unverified\].
+    /// its reads, and in no other frame. In the traces this starts 1 to 4 frames
+    /// before the first step the ground pushes on (once with no push), holds
+    /// through short stretches of steps it does not push on, and ends 2 or 3 frames
+    /// after the last step it pushes on (16 once). In `hot-lift.log` the last
+    /// pushed step is frame 348 and the reads stop at frame 351. Every start and
+    /// stop is in a frame 1, 4 or 7 mod 10 after the spawn's `ed_fm_configure`
+    /// [seen in DCS 2.9.33.31054: `cold.log`, `air-contact.log`, `hot-lift.log`,
+    /// `hot-steps.log`]. The rule DCS uses to start and end it is \[unverified\]:
+    /// no height, up speed, rise or time since the last pushed step fits
+    /// `hot-steps.log`. So a test that sets this field from its own contact rule
+    /// matches DCS's liftoff and touchdown frames only within a few frames.
     pub on_ground: bool,
 }
 
@@ -161,22 +166,27 @@ const FRAME_DRAW_TAIL: [u32; 2] = [8, 108];
 /// Read after [`FRAME_DRAW_TAIL`] in each frame in which the aircraft is in contact
 /// with the ground ([`DcsSnapshot::on_ground`]), and in no other frame.
 ///
-/// DCS starts reading it in the frame whose step the ground first pushes on (the
-/// next frame's `ed_fm_set_current_state` acceleration is the first that differs
-/// from the aircraft's own force plus gravity): the first frame after the spawn
-/// frame in a cold or hot start, and frame 1651 after it in the air start that
-/// fell 499 m [seen in DCS 2.9.33.31054: `cold.log` frames 1-2, `hot.log` frames
-/// 6204-6205, `air-contact.log` frames 14215-14228, none in `air.log`]. It stops
-/// when the aircraft leaves the ground: a probe that lifted itself off was last
-/// pushed by the ground in the step of frame 347, read it to frame 350, read only
-/// 8 and 108 in frames 351-2176 (at least 0.19 m above its spawn height), and read
-/// it again from frame 2177, the first step the ground pushed on at touchdown, in
-/// every frame to the end of the cut (2267), also through the steps the ground did
-/// not push on as the probe settled (2207-2210, 2212-2213, 2215-2216) [seen in DCS
-/// 2.9.33.31054: `hot-lift.log`]. Which rule ends it, a count of steps without a
-/// push or a height, is \[unverified\]. 105 and 11 also come earlier in
-/// some frames of every start kind, on the ground and in the air, with the
-/// rotor-speed reads, which `FakeDcs` does not make.
+/// DCS starts reading it in a ground start in the first frame after the spawn
+/// frame, and in the air start that fell 499 m in frame 1651 after it, the frame
+/// before the first step the ground pushes on (that frame's
+/// `ed_fm_set_current_state` acceleration is the first that differs from the
+/// aircraft's own force plus gravity) [seen in DCS 2.9.33.31054: `cold.log`
+/// frames 1-2, `hot.log` frames 6204-6205, `air-contact.log` frames 14215-14228,
+/// none in `air.log`]. It stops when the aircraft leaves the ground: a probe that
+/// lifted itself off was last pushed by the ground in the step of frame 348, read
+/// it to frame 350, read only 8 and 108 in frames 351-2176 (at least 0.19 m above
+/// its spawn height), and read it again from frame 2177, the frame before the
+/// first step the ground pushed on at touchdown, in every frame to the end of the
+/// cut (2267), also through the steps the ground did not push on as the probe
+/// settled (2208-2211, 2213-2214, 2216-2217) [seen in DCS 2.9.33.31054:
+/// `hot-lift.log`]. A probe that lifted off in small steps stopped it 2 to 16
+/// frames after its last pushed step, at rises of 0.04 mm to 16 mm and up speeds
+/// of 0.002 to 0.89 m/s, and once read it again in frames 1694-1703 with no pushed
+/// step. Every start and stop is in a frame 1, 4 or 7 mod 10 after the spawn's
+/// `ed_fm_configure` [seen in DCS 2.9.33.31054: `hot-steps.log`, `hot-lift.log`,
+/// `air-contact.log`]. Which rule starts and ends it is \[unverified\]. 105 and 11
+/// also come earlier in some frames of every start kind, on the ground and in the
+/// air, with the rotor-speed reads, which `FakeDcs` does not make.
 const GROUND_TAIL: [u32; 3] = [105, 205, 11];
 /// LERX vortex indices DCS asks for each frame, though each answer is false
 /// [seen in DCS 2.9.33: `cold.log` frame 2].

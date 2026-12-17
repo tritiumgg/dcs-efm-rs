@@ -1,7 +1,7 @@
 # ADR 0007: Keep `FakeDcs`'s ground reads per frame, as DCS stops them after liftoff
 
 **Date:** 2026-12-17
-**Status:** Accepted
+**Status:** Superseded by [ADR 0008](0008-ground-contact-end-rule-unverified.md)
 
 ## Context
 
