@@ -159,3 +159,19 @@ fn the_per_frame_cap_has_room_and_no_always_export_comes_every_frame() {
         most_sampled.1
     );
 }
+
+#[test]
+fn the_fixtures_name_their_dcs_build_in_one_line_of_dotted_numbers() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dcs/dcs-version.txt");
+    let text = std::fs::read_to_string(&p).unwrap();
+    let line = text.strip_suffix('\n').unwrap_or(&text);
+    assert!(!line.contains('\n'), "{text:?}");
+    let parts: Vec<&str> = line.split('.').collect();
+    assert!(parts.len() >= 2, "{line:?}");
+    assert!(
+        parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())),
+        "{line:?}"
+    );
+}

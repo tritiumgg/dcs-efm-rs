@@ -1,5 +1,5 @@
 //! `FakeDcs` calls the exports in the order DCS 2.9.33 does, as the probe traces in
-//! `fixtures/dcs-2.9.33.31054/` show.
+//! `fixtures/dcs/` show.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -30,10 +30,7 @@ impl Efm for Order {
 
 static HOST: Host<Order> = Host::new();
 
-const FIXTURES: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/dcs-2.9.33.31054"
-);
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/dcs");
 
 /// The probe vehicle has three wheels; DCS reports three posts.
 fn probe_snapshot() -> DcsSnapshot {

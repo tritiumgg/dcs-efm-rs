@@ -18,7 +18,7 @@ An EFM that passes its tests against the old order can still break in DCS, for e
 
 `FakeDcs` calls the exports in the order and with the values DCS sends in the committed traces, and when a test and the traces disagree, the test changes to match DCS.
 
-`crates/dcs-efm/tests/fake_order.rs` pins `FakeDcs::spawn` and `FakeDcs::frame` against the fixtures in `fixtures/dcs-2.9.33.31054/` for cold, hot, and air starts.
+`crates/dcs-efm/tests/fake_order.rs` pins `FakeDcs::spawn` and `FakeDcs::frame` against the fixtures in `fixtures/dcs/` for cold, hot, and air starts.
 
 ## Alternatives Considered
 

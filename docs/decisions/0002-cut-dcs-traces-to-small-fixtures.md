@@ -14,7 +14,7 @@ Commit each DCS trace as a fixture of at most 2 MB, cut from an untracked raw pr
 - `--spawn <n>` takes one spawn from a raw session log, `--frames <n>` keeps that many full frames after `ed_fm_configure`, and `--ranges` keeps chosen frame ranges, such as the frames with scripted commands. The tool fails if the result is over `--max-bytes` (default 2,000,000).
 - The fixtures table in [README.md](../../README.md) records each fixture's session and `trace-cut` options.
 - Raw probe logs never enter the repository.
-- Fixtures live in a folder named for the DCS build, such as `fixtures/dcs-2.9.33.31054/`. Re-record only when DCS's EFM API or the way it calls the exports changes.
+- Fixtures live in `fixtures/dcs/`, a folder whose name does not change with the DCS version; `fixtures/dcs/dcs-version.txt` holds the DCS build they were recorded in. Re-record only when DCS's EFM API or the way it calls the exports changes.
 
 ## Alternatives Considered
 
@@ -27,4 +27,4 @@ Commit each DCS trace as a fixture of at most 2 MB, cut from an untracked raw pr
 - Raw logs are kept outside the repository. A fixture cannot be extended without the raw log it came from.
 - A fixture holds a short window of each spawn. Behavior that appears only later in a flight, or only in a dropped frame, is not in the fixtures.
 - The 2 MB limit bounds bytes, not frames: a paused DCS can pile many calls into one frame, so a frame window can go over the limit. The cut then fails, and the user passes a smaller `--frames` or narrower `--ranges`.
-- A new DCS build that changes the call order or values needs new recordings in a new build folder, and the tests that read the fixtures move to it.
+- A new DCS build that changes the call order or values needs new recordings, which replace the fixtures in `fixtures/dcs/` and the build in `dcs-version.txt`.

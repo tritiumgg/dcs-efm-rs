@@ -1,5 +1,4 @@
-//! Parsing probe log format 2 (and format 1, kept only for the committed fixtures)
-//! and replaying its calls into a `Host`.
+//! Parsing probe log format 2 and replaying its calls into a `Host`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -72,14 +71,14 @@ fn numbers_parse_bit_for_bit() {
 #[test]
 fn header_line() {
     let l = parse_line(
-        "H,format=1,probe=0.1.0,dcs_efm=0.1.0,ed_header=55c5380e-58e246ee,\
+        "H,format=2,probe=0.1.0,dcs_efm=0.1.0,ed_header=55c5380e-58e246ee,\
          install_path=\\Mods\\aircraft\\P%2Cx,cfg_path=~,pre_init=2",
     )
     .unwrap();
     assert_eq!(
         l,
         Line::Header(Header {
-            format: 1,
+            format: 2,
             probe: "0.1.0".into(),
             dcs_efm: "0.1.0".into(),
             ed_header: "55c5380e-58e246ee".into(),
@@ -88,24 +87,35 @@ fn header_line() {
             pre_init: 2,
         })
     );
-    let Line::Header(h) =
-        parse_line("H,format=2,probe=a,dcs_efm=a,ed_header=a,install_path=~,cfg_path=~,pre_init=0")
-            .unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(h.format, 2);
-    assert!(
-        parse_line("H,format=3,probe=a,dcs_efm=a,ed_header=a,install_path=~,cfg_path=~,pre_init=0")
-            .is_err()
-    );
-    assert!(parse_line("H,format=1,probe=a").is_err());
+    // Only format 2 is read.
+    for (line, format) in [
+        (
+            "H,format=1,probe=a,dcs_efm=a,ed_header=a,install_path=~,cfg_path=~,pre_init=0",
+            1,
+        ),
+        (
+            "H,format=3,probe=a,dcs_efm=a,ed_header=a,install_path=~,cfg_path=~,pre_init=0",
+            3,
+        ),
+    ] {
+        let e = parse_line(line).unwrap_err();
+        assert!(e.contains(&format!("format {format}")), "{e}");
+    }
+    assert!(parse_line("H,format=2,probe=a").is_err());
 }
 
 #[test]
 fn call_line_with_inputs_and_outputs() {
-    let Line::Call(c) = parse_line("C,5,1000,2,1,ed_fm_get_param,param_enum=8,|,ret=0.0").unwrap()
-    else {
+    let mut p = Parser::new();
+    for e in [
+        "E,1,get_param,param_enum,|,ret",
+        "E,2,release,|",
+        "E,3,set_property_string,property_name,value,|",
+        "E,4,set_draw_args,array,size,|",
+    ] {
+        p.line(e).unwrap();
+    }
+    let Line::Call(c) = p.line("C,5,1000,2,1,1,8,0.0").unwrap() else {
         panic!()
     };
     assert_eq!((c.seq, c.t_ns, c.frame, c.thread), (5, 1000, 2, 1));
@@ -113,33 +123,32 @@ fn call_line_with_inputs_and_outputs() {
     assert_eq!(c.arg("param_enum").and_then(Value::u32), Some(8));
     assert_eq!(c.out("ret").and_then(Value::f64), Some(0.0));
 
-    let Line::Call(c) = parse_line("C,1,0,0,1,ed_fm_release,|").unwrap() else {
+    let Line::Call(c) = p.line("C,1,0,0,1,2").unwrap() else {
         panic!()
     };
     assert!(c.args.is_empty() && c.out.is_empty());
 
-    let Line::Call(c) =
-        parse_line("C,9,9,0,1,ed_fm_set_property_string,property_name=livery,value=~,|").unwrap()
-    else {
+    let Line::Call(c) = p.line("C,9,9,0,1,3,livery,~").unwrap() else {
         panic!()
     };
     assert_eq!(c.arg("property_name"), Some(&text(b"livery")));
     assert_eq!(c.arg("value"), Some(&Value::Null));
 
-    let Line::Call(c) = parse_line("C,9,9,0,1,ed_fm_set_draw_args,array=*,size=1106,|").unwrap()
-    else {
+    let Line::Call(c) = p.line("C,9,9,0,1,4,*,1106").unwrap() else {
         panic!()
     };
     assert_eq!(c.arg("array"), Some(&Value::Ptr));
 
     for bad in [
-        "C,1,0,0,1,ed_fm_nope,|",
-        "C,1,0,0,1,ed_fm_release",
-        "C,x,0,0,1,ed_fm_release,|",
-        "C,1,0,0,1,ed_fm_get_param,param_enum,|",
+        // A call line that names its export and values is not format 2.
+        "C,5,1000,2,1,ed_fm_get_param,param_enum=8,|,ret=0.0",
+        "C,1,0,0,1,2,x",
+        "C,1,0,0,1,1,8",
+        "C,x,0,0,1,2",
+        "C,1,0,0,1,1,8,0.0,1",
         "C,1,0,0",
     ] {
-        assert!(parse_line(bad).is_err(), "{bad}");
+        assert!(p.clone().line(bad).is_err(), "{bad}");
     }
 }
 
@@ -241,17 +250,26 @@ static LOCK: Mutex<()> = Mutex::new(());
 #[test]
 fn replay_calls_each_export_with_its_raw_inputs() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let log = "H,format=1,probe=0.1.0,dcs_efm=0.1.0,ed_header=r,install_path=~,cfg_path=a,pre_init=0\n\
-C,1,0,0,1,ed_fm_set_plugin_data_install_path,path=\\Mods\\P%2C1,|\n\
-C,2,0,0,1,ed_fm_configure,cfg_path=a,|\n\
-C,3,0,0,1,ed_fm_set_property_string,property_name=livery,value=~,|\n\
-C,4,0,0,1,ed_fm_set_command,command=2001,value=-0.0,|\n\
-C,5,0,0,1,ed_fm_make_balance,ax=0.0,ay=~,az=0.0,vx=NaN,vy=1e-7,vz=0.0,omegadotx=0.0,omegadoty=0.0,omegadotz=0.0,omegax=0.0,omegay=0.0,omegaz=0.0,yaw=1.5,pitch=0.0,roll=0.0,|,ret=0\n\
-C,6,0,0,1,ed_fm_set_draw_args_v2,array=*,size=3,|\n\
-C,7,0,0,1,ed_fm_suspension_feedback,idx=0,info=~,|\n\
-C,8,0,0,1,ed_fm_set_immortal,value=2,|\n\
+    let log = "H,format=2,probe=0.1.0,dcs_efm=0.1.0,ed_header=r,install_path=~,cfg_path=a,pre_init=0\n\
+E,1,set_plugin_data_install_path,path,|\n\
+C,1,0,0,1,1,\\Mods\\P%2C1\n\
+E,2,configure,cfg_path,|\n\
+C,2,0,0,1,2,a\n\
+E,3,set_property_string,property_name,value,|\n\
+C,3,0,0,1,3,livery,~\n\
+E,4,set_command,command,value,|\n\
+C,4,0,0,1,4,2001,-0.0\n\
+E,5,make_balance,ax,ay,az,vx,vy,vz,omegadotx,omegadoty,omegadotz,omegax,omegay,omegaz,yaw,pitch,roll,|,ret\n\
+C,5,0,0,1,5,0.0,~,0.0,NaN,1e-7,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.5,0.0,0.0,0\n\
+E,6,set_draw_args_v2,array,size,|\n\
+C,6,0,0,1,6,*,3\n\
+E,7,suspension_feedback,idx,info,|\n\
+C,7,0,0,1,7,0,~\n\
+E,8,set_immortal,value,|\n\
+C,8,0,0,1,8,2\n\
 S,1,0,skipped=4\n\
-C,9,0,0,1,ed_fm_simulate,dt=0.006,|\n\
+E,9,simulate,dt,|\n\
+C,9,0,0,1,9,0.006\n\
 K,1,1,ed_fm_simulate=1\n";
     SEEN.lock().unwrap().clear();
     assert_eq!(replay::replay(&HOST, log), Ok(9));
@@ -294,12 +312,12 @@ K,1,1,ed_fm_simulate=1\n";
 #[test]
 fn replay_rejects_a_call_with_a_missing_input_and_names_its_line() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let e = replay::replay(&HOST, "X,1,1,dropped=0\nC,1,0,0,1,ed_fm_simulate,|\n").unwrap_err();
-    assert_eq!(e.line, 2);
+    let e = replay::replay(&HOST, "X,1,1,dropped=0\nE,1,simulate,|\nC,1,0,0,1,1\n").unwrap_err();
+    assert_eq!(e.line, 3);
     assert!(e.message.contains("dt"), "{}", e.message);
     let e = replay::replay(
         &HOST,
-        "C,1,0,0,1,ed_fm_set_draw_args,array=*,size=99999999999,|\n",
+        "E,1,set_draw_args,array,size,|\nC,1,0,0,1,1,*,99999999999\n",
     )
     .unwrap_err();
     assert!(e.message.contains("too large"), "{}", e.message);
@@ -307,93 +325,7 @@ fn replay_rejects_a_call_with_a_missing_input_and_names_its_line() {
 
 // ---- Format 2 ----
 
-/// The `C` lines of `fixtures/dcs-2.9.33.31054/cold.log` frame 2, in format 1.
-const FRAME_2_FORMAT_1: &str = "\
-C,724,7369182900,2,1,ed_fm_change_mass,delta_mass=0.0,delta_mass_pos_x=0.0,delta_mass_pos_y=0.0,delta_mass_pos_z=0.0,delta_mass_moment_of_inertia_x=0.0,delta_mass_moment_of_inertia_y=0.0,delta_mass_moment_of_inertia_z=0.0,|,ret=0\n\
-C,725,7369183400,2,1,ed_fm_get_param,param_enum=2122,|,ret=0.0\n\
-C,726,7369183700,2,1,ed_fm_get_param,param_enum=2001,|,ret=0.0\n\
-C,727,7369184000,2,1,ed_fm_get_param,param_enum=2002,|,ret=0.0\n\
-C,728,7369184200,2,1,ed_fm_get_param,param_enum=2005,|,ret=0.0\n\
-C,729,7369184400,2,1,ed_fm_get_param,param_enum=2006,|,ret=0.0\n\
-C,730,7369185500,2,1,ed_fm_suspension_feedback,idx=0,acting_force_0=0.0,acting_force_1=0.0,acting_force_2=0.0,acting_force_point_0=0.0,acting_force_point_1=0.0,acting_force_point_2=0.0,integrity_factor=0.0,struct_compression=0.0,wheel_speed_X=0.0,|\n\
-C,731,7369186300,2,1,ed_fm_get_param,param_enum=2011,|,ret=0.0\n\
-C,732,7369186500,2,1,ed_fm_get_param,param_enum=2012,|,ret=0.0\n\
-C,733,7369186700,2,1,ed_fm_get_param,param_enum=2015,|,ret=0.0\n\
-C,734,7369186900,2,1,ed_fm_get_param,param_enum=2016,|,ret=0.0\n\
-C,735,7369187700,2,1,ed_fm_suspension_feedback,idx=1,acting_force_0=0.0,acting_force_1=0.0,acting_force_2=0.0,acting_force_point_0=0.0,acting_force_point_1=0.0,acting_force_point_2=0.0,integrity_factor=0.0,struct_compression=0.0,wheel_speed_X=0.0,|\n\
-C,736,7369188500,2,1,ed_fm_get_param,param_enum=2021,|,ret=0.0\n\
-C,737,7369188700,2,1,ed_fm_get_param,param_enum=2022,|,ret=0.0\n\
-C,738,7369188900,2,1,ed_fm_get_param,param_enum=2025,|,ret=0.0\n\
-C,739,7369189100,2,1,ed_fm_get_param,param_enum=2026,|,ret=0.0\n\
-C,740,7369189600,2,1,ed_fm_suspension_feedback,idx=2,acting_force_0=0.0,acting_force_1=0.0,acting_force_2=0.0,acting_force_point_0=0.0,acting_force_point_1=0.0,acting_force_point_2=0.0,integrity_factor=0.0,struct_compression=0.0,wheel_speed_X=0.0,|\n\
-C,741,7369190300,2,1,ed_fm_add_local_force,x=0.0,y=0.0,z=0.0,pos_x=0.0,pos_y=0.0,pos_z=0.0,|,x=0.0,y=-0.0,z=0.0,pos_x=0.0,pos_y=0.0,pos_z=0.0\n\
-C,742,7369191100,2,1,ed_fm_add_local_moment,x=0.0,y=0.0,z=0.0,|,x=0.0,y=-0.0,z=0.0\n\
-C,743,7369191600,2,1,ed_fm_add_global_force,x=0.0,y=0.0,z=0.0,pos_x=0.0,pos_y=0.0,pos_z=0.0,|,x=0.0,y=0.0,z=0.0,pos_x=0.0,pos_y=0.0,pos_z=0.0\n\
-C,744,7369192400,2,1,ed_fm_add_global_moment,x=0.0,y=0.0,z=0.0,|,x=0.0,y=0.0,z=0.0\n\
-C,745,7369192800,2,1,ed_fm_add_local_force_component,x=0.0,y=0.0,z=0.0,pos_x=0.0,pos_y=0.0,pos_z=0.0,|,ret=0\n\
-C,746,7369193200,2,1,ed_fm_add_local_moment_component,x=0.0,y=0.0,z=0.0,|,ret=0\n\
-C,747,7369193600,2,1,ed_fm_add_global_force_component,x=0.0,y=0.0,z=0.0,pos_x=0.0,pos_y=0.0,pos_z=0.0,|,ret=0\n\
-C,748,7369194000,2,1,ed_fm_add_global_moment_component,x=0.0,y=0.0,z=0.0,|,ret=0\n\
-C,749,7369194300,2,1,ed_fm_get_shake_amplitude,|,ret=0.0\n\
-C,750,7369194600,2,1,ed_fm_get_param,param_enum=100,|,ret=0.0\n\
-C,751,7369195000,2,1,ed_fm_get_param,param_enum=2131,|,ret=0.0\n\
-C,752,7369195200,2,1,ed_fm_get_param,param_enum=2102,|,ret=0.0\n\
-C,753,7369195600,2,1,ed_fm_pop_simulation_event,out=*,|,ret=0\n\
-C,754,7369195900,2,1,ed_fm_LERX_vortex_update,idx=0,out=*,|,ret=0\n\
-C,755,7369196200,2,1,ed_fm_LERX_vortex_update,idx=1,out=*,|,ret=0\n\
-C,756,7369197800,2,1,ed_fm_LERX_vortex_update,idx=2,out=*,|,ret=0\n\
-C,757,7369200700,2,1,ed_fm_get_internal_fuel,|,ret=0.0\n\
-C,758,7369201000,2,1,ed_fm_get_external_fuel,|,ret=0.0\n\
-C,759,7369201900,2,1,ed_fm_set_draw_args_v2,array=*,size=1024,|\n\
-C,760,7369203700,2,1,ed_fm_get_param,param_enum=203,|,ret=0.0\n\
-C,761,7369203900,2,1,ed_fm_get_param,param_enum=103,|,ret=0.0\n\
-C,762,7369206500,2,1,ed_fm_get_param,param_enum=10005,|,ret=0.0\n\
-C,763,7369206800,2,1,ed_fm_get_param,param_enum=10004,|,ret=0.0\n\
-C,764,7369207100,2,1,ed_fm_get_param,param_enum=10006,|,ret=0.0\n\
-C,765,7369207300,2,1,ed_fm_get_param,param_enum=10007,|,ret=0.0\n\
-C,766,7369207500,2,1,ed_fm_get_param,param_enum=10008,|,ret=0.0\n\
-C,767,7369207800,2,1,ed_fm_get_param,param_enum=103,|,ret=0.0\n\
-C,768,7369207900,2,1,ed_fm_get_param,param_enum=203,|,ret=0.0\n\
-C,769,7369208200,2,1,ed_fm_get_param,param_enum=101,|,ret=0.0\n\
-C,770,7369208400,2,1,ed_fm_get_param,param_enum=201,|,ret=0.0\n\
-C,771,7369208600,2,1,ed_fm_get_param,param_enum=114,|,ret=0.0\n\
-C,772,7369208800,2,1,ed_fm_get_param,param_enum=214,|,ret=0.0\n\
-C,773,7369209000,2,1,ed_fm_get_param,param_enum=112,|,ret=0.0\n\
-C,774,7369209200,2,1,ed_fm_get_param,param_enum=212,|,ret=0.0\n\
-C,775,7369209700,2,1,ed_fm_get_param,param_enum=2132,|,ret=0.0\n\
-C,776,7369209900,2,1,ed_fm_get_param,param_enum=109,|,ret=0.0\n\
-C,777,7369210200,2,1,ed_fm_get_param,param_enum=110,|,ret=0.0\n\
-C,778,7369210400,2,1,ed_fm_get_param,param_enum=124,|,ret=0.0\n\
-C,779,7369210600,2,1,ed_fm_get_param,param_enum=8,|,ret=0.0\n\
-C,780,7369210800,2,1,ed_fm_get_param,param_enum=2127,|,ret=0.0\n\
-C,781,7369211100,2,1,ed_fm_get_param,param_enum=2123,|,ret=0.0\n\
-C,782,7369211300,2,1,ed_fm_get_param,param_enum=2128,|,ret=0.0\n\
-C,783,7369211500,2,1,ed_fm_get_param,param_enum=2124,|,ret=0.0\n\
-C,784,7369211700,2,1,ed_fm_get_param,param_enum=2129,|,ret=0.0\n\
-C,785,7369211900,2,1,ed_fm_get_param,param_enum=2130,|,ret=0.0\n\
-C,786,7369212200,2,1,ed_fm_get_param,param_enum=2125,|,ret=0.0\n\
-C,787,7369212400,2,1,ed_fm_get_param,param_enum=2126,|,ret=0.0\n\
-C,788,7369212600,2,1,ed_fm_get_param,param_enum=2136,|,ret=0.0\n\
-C,789,7369212900,2,1,ed_fm_get_param,param_enum=2137,|,ret=0.0\n\
-C,790,7369213100,2,1,ed_fm_get_param,param_enum=2134,|,ret=0.0\n\
-C,791,7369213300,2,1,ed_fm_get_param,param_enum=2135,|,ret=0.0\n\
-C,792,7369217600,2,1,ed_fm_get_param,param_enum=8,|,ret=0.0\n\
-C,793,7369217900,2,1,ed_fm_get_param,param_enum=108,|,ret=0.0\n\
-C,794,7369219200,2,1,ed_fm_get_param,param_enum=105,|,ret=0.0\n\
-C,795,7369219500,2,1,ed_fm_get_param,param_enum=205,|,ret=0.0\n\
-C,796,7369219700,2,1,ed_fm_get_param,param_enum=11,|,ret=0.0\n\
-C,797,7369220700,2,1,ed_fm_enable_debug_info,|,ret=0\n\
-C,798,7369221200,2,1,ed_fm_set_surface,h=18.01001739501953,h_obj=18.01001739501953,surface_type=22,normal_x=0.0,normal_y=1.0,normal_z=0.0,|\n\
-C,799,7369221900,2,1,ed_fm_set_current_mass_state,mass=1000.0,center_of_mass_x=0.0,center_of_mass_y=0.0,center_of_mass_z=0.0,moment_of_inertia_x=2000.0,moment_of_inertia_y=10000.0,moment_of_inertia_z=10000.0,|\n\
-C,800,7369222800,2,1,ed_fm_set_current_state,ax=-0.40211789798736575,ay=27.345007471084596,az=-0.5416457767486572,vx=-0.0024127073879241945,vy=0.10521004482650759,vz=-0.0032498746604919435,px=-318000.0000072381,py=18.95998062809346,pz=635799.9999902503,omegadotx=0.323776150226593,omegadoty=-0.28946558818817136,omegadotz=-19.898572311496736,omegax=0.001942656901359558,omegay=-0.0017367935291290283,omegaz=-0.11939143386898042,quaternion_x=0.0,quaternion_y=0.0,quaternion_z=0.0,quaternion_w=1.0,|\n\
-C,801,7369225600,2,1,ed_fm_set_current_state_body_axis,ax=-0.40211789798736575,ay=27.345007471084596,az=-0.5416457767486572,vx=-0.0024127073879241945,vy=0.10521004482650759,vz=-0.0032498746604919435,wind_vx=0.0,wind_vy=0.0,wind_vz=0.0,omegadotx=0.323776150226593,omegadoty=-0.28946558818817136,omegadotz=-19.898572311496736,omegax=0.001942656901359558,omegay=-0.0017367935291290283,omegaz=-0.11939143386898042,yaw=-0.0,pitch=0.0,roll=0.0,common_angle_of_attack=-0.0,common_angle_of_slide=0.0,|\n\
-C,802,7369227800,2,1,ed_fm_set_atmosphere,h=18.95998062809346,t=293.02676012591735,a=343.129934891425,ro=1.197021270824339,p=101101.19985165738,wind_vx=0.0,wind_vy=0.0,wind_vz=0.0,|\n\
-C,803,7369230700,2,1,ed_fm_set_clouds_density,density=0.0,precipation=-1.0,|\n\
-C,804,7369231100,2,1,ed_fm_wind_vector_field_update_request,field=~,field_points_count=0,field_point_size_in_bytes=48,space=0,|,field=~,field_points_count=0\n\
-C,805,7369231600,2,1,ed_fm_wind_vector_field_done,|\n\
-C,806,7369231800,2,1,ed_fm_simulate,dt=0.006,|\n";
-
-/// The same calls in format 2, with their `E` lines.
+/// The calls of one frame of a cold start, in format 2.
 const FRAME_2_FORMAT_2: &str = "\
 E,1,change_mass,delta_mass,delta_mass_pos_x,delta_mass_pos_y,delta_mass_pos_z,delta_mass_moment_of_inertia_x,delta_mass_moment_of_inertia_y,delta_mass_moment_of_inertia_z,|,ret\n\
 C,724,7369182900,2,1,1,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0\n\
@@ -507,29 +439,6 @@ E,27,simulate,dt,|\n\
 C,806,7369231800,2,1,27,0.006\n";
 
 #[test]
-fn format_2_parses_to_the_same_calls_as_format_1_in_at_most_0_6_of_the_bytes() {
-    let one = parse(FRAME_2_FORMAT_1).unwrap();
-    let two: Vec<Line> = parse(FRAME_2_FORMAT_2)
-        .unwrap()
-        .into_iter()
-        .filter(|l| !matches!(l, Line::Schema(_)))
-        .collect();
-    assert_eq!(one.len(), 83);
-    assert_eq!(one, two);
-    let c_bytes: usize = FRAME_2_FORMAT_2
-        .lines()
-        .filter(|l| l.starts_with("C,"))
-        .map(|l| l.len() + 1)
-        .sum();
-    // The E lines are written once per log, so the C lines carry the ratio.
-    assert!(
-        c_bytes * 10 <= FRAME_2_FORMAT_1.len() * 6,
-        "{c_bytes} of {}",
-        FRAME_2_FORMAT_1.len()
-    );
-}
-
-#[test]
 fn schema_lines_name_the_values_of_later_call_lines() {
     let mut p = Parser::new();
     assert_eq!(
@@ -571,14 +480,11 @@ fn schema_lines_name_the_values_of_later_call_lines() {
     ] {
         assert!(p.line(bad).is_err(), "{bad}");
     }
-    // A format-1 line still parses in a format-2 log's parser.
-    let Line::Call(c) = p
+    // A format-1 call line, which names its export and values, is an error.
+    let e = p
         .line("C,5,1000,2,1,ed_fm_get_param,param_enum=8,|,ret=0.0")
-        .unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(c.export, Export::GetParam);
+        .unwrap_err();
+    assert!(e.contains("schema"), "{e}");
 }
 
 #[test]

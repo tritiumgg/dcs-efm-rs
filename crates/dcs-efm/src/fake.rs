@@ -3,7 +3,7 @@
 //! points.
 //!
 //! The call orders, parameter ids, commands and buffer sizes follow the probe traces
-//! of DCS 2.9.33 in `fixtures/dcs-2.9.33.31054/` (`cold.log`, `hot.log`, `air.log`)
+//! of DCS 2.9.33 in `fixtures/dcs/` (`cold.log`, `hot.log`, `air.log`)
 //! [seen in DCS 2.9.33]. `FakeDcs` allocates nothing after [`FakeDcs::spawn`]'s
 //! `ed_fm_configure`, so it can run under a counting allocator.
 
@@ -92,7 +92,7 @@ pub struct FrameOut {
 pub const SPAWN_DT: f64 = 0.006;
 
 /// Clouds DCS sends before the start call: both invalid [seen in DCS 2.9.33:
-/// `cold.log` line 16, `air.log` line 17]. Later calls send [`DcsSnapshot::clouds`].
+/// `cold.log` line 29, `air.log` line 54]. Later calls send [`DcsSnapshot::clouds`].
 const PRE_START_CLOUDS: (f32, f32) = (-1.0, -1.0);
 
 /// Draw arguments DCS passes to `ed_fm_set_draw_args_v2` [seen in DCS 2.9.33: every
@@ -118,7 +118,7 @@ const STICK_PARAMS: [u32; 12] = [
 /// [seen in DCS 2.9.33: `cold.log` frame 0].
 const SPAWN_TAIL_PARAMS: [u32; 2] = [8, 108];
 /// The commands DCS sends in the spawn frame, in order [seen in DCS 2.9.33:
-/// `cold.log` frame 0, `hot.log` frame 6200, `air.log` frame 12383]. After
+/// `cold.log` frame 0, `hot.log` frame 6203, `air.log` frame 12564]. After
 /// each of the first two, DCS reads [`STICK_PARAMS`].
 const SPAWN_COMMANDS: [(i32, f32); 6] = [
     (1609, 1.0),
@@ -141,11 +141,11 @@ const SHAKE_PARAMS: [u32; 3] = [100, 2131, 2102];
 /// [seen in DCS 2.9.33: `cold.log` frame 2].
 const FRAME_DRAW_HEAD: [u32; 2] = [203, 103];
 /// Read after [`DRAW_PARAMS`] in a frame [seen in DCS 2.9.33: `cold.log` frame 2,
-/// `air.log` frame 12385].
+/// `air.log` frame 12566].
 const FRAME_DRAW_TAIL: [u32; 2] = [8, 108];
 /// Read after [`FRAME_DRAW_TAIL`] in a frame of a cold or hot start, not of an air
-/// start [seen in DCS 2.9.33: `cold.log` frame 2, `hot.log` frame 6202, not in
-/// `air.log` frame 12385]. Whether DCS keys this on the start kind or on ground
+/// start [seen in DCS 2.9.33: `cold.log` frame 2, `hot.log` frame 6205, not in
+/// `air.log` frame 12566]. Whether DCS keys this on the start kind or on ground
 /// contact is [unverified].
 const GROUND_TAIL: [u32; 3] = [105, 205, 11];
 /// LERX vortex indices DCS asks for each frame, though each answer is false
@@ -158,7 +158,7 @@ pub struct FakeDcs<'h, T: Efm> {
     draw_args: [f32; DRAW_ARGS],
     air_start: bool,
     /// `ed_fm_configure`'s `cfg_path`. DCS passes an empty string for the probe
-    /// vehicle [seen in DCS 2.9.33: `cold.log` line 2], the default.
+    /// vehicle [seen in DCS 2.9.33: `cold.log` line 3], the default.
     pub cfg_path: &'static CStr,
     /// Called in [`FakeDcs::spawn`] right after `ed_fm_configure` returns, so a test
     /// can start counting allocations there. Does nothing by default.
@@ -257,7 +257,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         self.draw();
         self.params(&SPAWN_DRAW2_PARAMS);
         // The cockpit's call comes from a second thread, with no array [seen in DCS
-        // 2.9.33: `cold.log` lines 56 on].
+        // 2.9.33: `cold.log` lines 75 on].
         // SAFETY: a null array with size 0.
         unsafe { h.ed_fm_set_fc3_cockpit_draw_args_v2(null_mut(), 0) };
         for (i, &(id, value)) in SPAWN_COMMANDS.iter().enumerate() {
@@ -296,7 +296,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
             precipitation: clouds.1,
         };
         // DCS asks for no wind points, in body space, with 48-byte points
-        // [seen in DCS 2.9.33: `cold.log` line 17].
+        // [seen in DCS 2.9.33: `cold.log` line 31].
         let mut wind = WindVectorField {
             field: null_mut(),
             field_points_count: 0,

@@ -24,12 +24,6 @@
 //! with `%XX` escapes. Numbers are text in Rust's round-trip form (`NaN`, `inf`,
 //! `-0.0`); [`Value`] parses them on access.
 //!
-//! Format 1 is also read, only so that the committed fixtures parse until they are
-//! recorded in format 2. Its `H` line has `format=1`, and its `C` line names the export
-//! and each value: `C,<seq>,<t_ns>,<frame>,<thread>,<export>,<name>=<value>,...,|,
-//! <name>=<value>,...`. The two kinds of `C` line are told apart by their sixth field:
-//! an export name (`ed_fm_...`) or a schema number.
-//!
 //! [`replay`] gives each pointer input a buffer of its own, filled with the logged
 //! values; contents the log does not hold (draw-argument arrays, the buffers DCS
 //! fills) start zeroed. Outputs in the log are not checked: they are what the logging
@@ -53,10 +47,6 @@ use crate::host::Host;
 
 /// The probe log format version this module reads.
 pub const FORMAT: u32 = 2;
-
-/// The format version this module also reads, only until the committed fixtures are
-/// recorded in format 2.
-pub const FORMAT_1: u32 = 1;
 
 /// Largest buffer, in elements, that replay gives one pointer input.
 pub const MAX_BUFFER: usize = 1 << 20;
@@ -137,7 +127,7 @@ impl Value {
 /// An `H` line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// Format version: [`FORMAT`], or [`FORMAT_1`] in the committed fixtures.
+    /// Format version: [`FORMAT`].
     pub format: u32,
     /// The probe's version.
     pub probe: String,
@@ -303,20 +293,6 @@ fn named<'s>(field: &'s str, name: &str) -> Result<&'s str, String> {
         .ok_or_else(|| format!("expected {name}=, got {field:?}"))
 }
 
-fn pairs<'s>(fields: impl Iterator<Item = &'s str>) -> Result<Vec<(String, Value)>, String> {
-    fields
-        .map(|f| {
-            let (n, v) = f
-                .split_once('=')
-                .ok_or_else(|| format!("expected name=value, got {f:?}"))?;
-            if n.is_empty() {
-                return Err(format!("empty name in {f:?}"));
-            }
-            Ok((n.to_owned(), parse_value(v)?))
-        })
-        .collect()
-}
-
 fn path(s: &str) -> Result<Option<Vec<u8>>, String> {
     match parse_value(s)? {
         Value::Null => Ok(None),
@@ -390,7 +366,10 @@ impl Parser {
                 self.schemas.insert(s.number, s.clone());
                 Ok(Line::Schema(s))
             }
-            "C" if f.len() >= 6 && !f[5].starts_with("ed_fm_") => {
+            "C" => {
+                if f.len() < 6 {
+                    return Err("C line too short".into());
+                }
                 let number: u32 = int(f[5], "schema")?;
                 let s = self
                     .schemas
@@ -436,8 +415,8 @@ pub fn parse_line(line: &str) -> Result<Line, String> {
         "H" => {
             exact::<8>(&f, "H")?;
             let format = int(named(f[1], "format")?, "format")?;
-            if format != FORMAT && format != FORMAT_1 {
-                return Err(format!("format {format}, not {FORMAT} or {FORMAT_1}"));
+            if format != FORMAT {
+                return Err(format!("format {format}, not {FORMAT}"));
             }
             Ok(Line::Header(Header {
                 format,
@@ -450,30 +429,10 @@ pub fn parse_line(line: &str) -> Result<Line, String> {
             }))
         }
         "E" => schema(&f).map(Line::Schema),
-        "C" if f.len() >= 6 && !f[5].starts_with("ed_fm_") => Err(format!(
-            "C line uses schema {}, but no E line came before it",
-            f[5]
-        )),
-        // Format 1, kept only for the committed fixtures.
-        "C" => {
-            if f.len() < 7 {
-                return Err("C line too short".into());
-            }
-            let bar = f[6..]
-                .iter()
-                .position(|&x| x == "|")
-                .ok_or("C line has no | field")?
-                + 6;
-            Ok(Line::Call(Call {
-                seq: int(f[1], "seq")?,
-                t_ns: int(f[2], "t_ns")?,
-                frame: int(f[3], "frame")?,
-                thread: int(f[4], "thread")?,
-                export: export(f[5])?,
-                args: pairs(f[6..bar].iter().copied())?,
-                out: pairs(f[bar + 1..].iter().copied())?,
-            }))
-        }
+        "C" => Err(match f.get(5) {
+            Some(n) => format!("C line uses schema {n}, but no E line came before it"),
+            None => "C line too short".into(),
+        }),
         "K" => {
             exact::<4>(&f, "K")?;
             let counts = if f[3].is_empty() {

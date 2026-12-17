@@ -60,11 +60,6 @@
 //! | non-null pointer, contents not logged | `*` |
 //!
 //! Draw-argument arrays are logged as pointer and size only.
-//!
-//! Format 1 wrote each `C` line with the export's full name and `name=value` fields
-//! (`C,<seq>,<t_ns>,<frame>,<thread>,<export>,<name>=<value>,...,|,<name>=<value>,...`)
-//! and had no `E` line. [`write_call`] writes it, only until the committed fixtures
-//! are in format 2.
 
 use core::fmt::{self, Write};
 
@@ -118,30 +113,6 @@ pub struct Stamp {
     pub frame: u64,
     /// Thread number.
     pub thread: u32,
-}
-
-/// Writes a format-1 `C` line. Kept only until the committed fixtures are in
-/// format 2; the probe writes format 2 with [`Schemas::write_call`].
-pub fn write_call(w: &mut (impl Write + ?Sized), s: Stamp, rec: &CallRecord<'_>) -> fmt::Result {
-    write!(
-        w,
-        "C,{},{},{},{},{}",
-        s.seq,
-        s.t_ns,
-        s.frame,
-        s.thread,
-        rec.export.name()
-    )?;
-    for (name, a) in rec.args {
-        write!(w, ",{name}=")?;
-        write_arg(w, a)?;
-    }
-    w.write_str(",|")?;
-    for (name, a) in rec.out {
-        write!(w, ",{name}=")?;
-        write_arg(w, a)?;
-    }
-    w.write_char('\n')
 }
 
 /// Most schemas [`Schemas`] holds for one export.
@@ -379,9 +350,10 @@ mod tests {
             frame: 2,
             thread: 1,
         };
+        let mut sc = Schemas::new();
         assert_eq!(
-            s(|w| write_call(w, st, &rec)),
-            "C,5,1000,2,1,ed_fm_get_param,param_enum=8,|,ret=0.0\n"
+            s(|w| sc.write_call(w, st, &rec)),
+            "E,1,get_param,param_enum,|,ret\nC,5,1000,2,1,1,8,0.0\n"
         );
         let rec = CallRecord {
             export: Export::SetPropertyString,
@@ -393,8 +365,8 @@ mod tests {
             panicked: false,
         };
         assert_eq!(
-            s(|w| write_call(w, st, &rec)),
-            "C,5,1000,2,1,ed_fm_set_property_string,property_name=livery,value=~,|\n"
+            s(|w| sc.write_call(w, st, &rec)),
+            "E,2,set_property_string,property_name,value,|\nC,5,1000,2,1,2,livery,~\n"
         );
     }
 

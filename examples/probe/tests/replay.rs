@@ -48,7 +48,7 @@ fn read_log(logs: &Path, releases: usize) -> String {
     }
 }
 
-/// The logged calls without `seq` and `t_ns`, one line each in format 1's layout.
+/// The logged calls without `seq` and `t_ns`, one line each, with each value's name.
 fn calls(log: &str) -> Vec<String> {
     let text = |v: &Value| match v {
         Value::Null => "~".to_owned(),

@@ -243,7 +243,7 @@ impl WorldState {
 ///
 /// DCS's yaw, pitch and roll are not given here: use [`WorldState::euler`]. They
 /// equal its angles with DCS yaw = -heading [seen in DCS 2.9.33:
-/// `fixtures/dcs-2.9.33.31054/cold.log`, `hot.log`]. The raw values stay in the trace.
+/// `fixtures/dcs/cold.log`, `hot.log`]. The raw values stay in the trace.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BodyState {
     /// Velocity, m/s.
@@ -258,13 +258,13 @@ pub struct BodyState {
     pub angular_accel: Vec3,
     /// Angle of attack as DCS gives it, rad: `atan2(w, u)` of the body velocity,
     /// positive with the airflow from below [seen in DCS 2.9.33:
-    /// `fixtures/dcs-2.9.33.31054/cold.log`, `air.log`]. Below about 1 m/s it does not
+    /// `fixtures/dcs/cold.log`, `air.log`]. Below about 1 m/s it does not
     /// follow the velocity [seen in DCS 2.9.33: `cold.log`]. Whether the velocity is
     /// relative to the ground or the air is \[unverified\]: every traced run had no wind.
     pub aoa: f64,
     /// Angle of sideslip as DCS gives it, rad: `asin(v / |V|)` of the body velocity,
     /// positive with the airflow from the right [seen in DCS 2.9.33:
-    /// `fixtures/dcs-2.9.33.31054/cold.log`]. Below about 1 m/s it does not follow the
+    /// `fixtures/dcs/cold.log`]. Below about 1 m/s it does not follow the
     /// velocity [seen in DCS 2.9.33: `cold.log`]. Whether the velocity is relative to
     /// the ground or the air is \[unverified\]: every traced run had no wind.
     pub aos: f64,
@@ -323,7 +323,7 @@ pub struct Clouds {
 
 /// `ed_fm_set_command`, with DCS's id and value unchanged: an axis value reaches
 /// the aircraft as the mission or input sent it [seen in DCS 2.9.33:
-/// `fixtures/dcs-2.9.33.31054/axis-commands.log`].
+/// `fixtures/dcs/axis-commands.log`].
 ///
 /// The axis meanings below come from scripted holds on DCS's stock aircraft (a
 /// stock-aircraft scripted check, DCS 2.9.33), read from their cockpit controls and
@@ -390,7 +390,7 @@ pub struct MassChange {
 /// DCS's yaw is a right-hand turn about its up axis, so `yaw` here (a heading) is
 /// DCS's negated; pitch and roll pass unchanged. The input angles equal the Euler
 /// angles of the next `ed_fm_set_current_state` quaternion [seen in DCS 2.9.33:
-/// `fixtures/dcs-2.9.33.31054/air.log`], but only yaw is nonzero there. Pitch is
+/// `fixtures/dcs/air.log`], but only yaw is nonzero there. Pitch is
 /// [seen in DCS]. The body-axis call's pitch and roll signs match the quaternion's
 /// for pitch -0.13..0 rad and roll 0..0.49 rad [seen in DCS 2.9.33: `cold.log`].
 /// Every traced balance call (air spawns only) passes roll 0, and the mission

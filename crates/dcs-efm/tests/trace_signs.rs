@@ -1,5 +1,5 @@
 //! The sign conventions DCS 2.9.33 shows in the probe traces under
-//! `fixtures/dcs-2.9.33.31054/`, checked against the binding's conversions.
+//! `fixtures/dcs/`, checked against the binding's conversions.
 
 use std::f64::consts::{PI, TAU};
 use std::path::Path;
@@ -11,7 +11,7 @@ use dcs_efm::{BalanceState, BodyState, Command, DcsConfig, Efm, Euler, Export, H
 
 fn fixture(name: &str) -> String {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/dcs-2.9.33.31054")
+        .join("../../fixtures/dcs")
         .join(name);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
