@@ -125,6 +125,11 @@ const SPAWN_TAIL_PARAMS: [u32; 2] = [8, 108];
 /// The commands DCS sends in the spawn frame, in order [seen in DCS 2.9.33:
 /// `cold.log` frame 0, `hot.log` frame 6203, `air.log` frame 12564]. After
 /// each of the first two, DCS reads [`STICK_PARAMS`].
+///
+/// DCS's input action table names the ids: 1609 `iCommandViewPauseOnOff`, 2035
+/// `iCommandPlaneFeedbackTrimmer`, 2659 `iCommandPlaneFeedbackRudderPedals` [seen in
+/// DCS 2.9.33.31054: the `Actions` table in DCS's GUI Lua state]. Why DCS sends them
+/// at a spawn is \[unverified\].
 const SPAWN_COMMANDS: [(i32, f32); 6] = [
     (1609, 1.0),
     (1609, 0.0),
