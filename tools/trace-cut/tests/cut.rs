@@ -490,6 +490,26 @@ fn a_spawn_cut_keeps_each_schema_number_it_needs_and_no_other() {
     let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
     assert_eq!(n, calls(&c.text).len());
 
+    // Spawn 2's install-path call comes before its `H` line with a new `E` line
+    // ahead of it. That `E` line belongs to spawn 2, so spawn 1's cut ends with a
+    // `C` line.
+    let opts = Options {
+        frames: KEEP,
+        spawn: Some(1),
+        ..Options::default()
+    };
+    let c = cut(&log, &opts).unwrap();
+    let lines: Vec<&str> = c.text.lines().collect();
+    let last_call = lines.iter().rposition(|l| l.starts_with("C,")).unwrap();
+    assert!(
+        !lines[last_call..].iter().any(|l| l.starts_with("E,")),
+        "{:?}",
+        &lines[last_call..]
+    );
+    REPLAYED.lock().unwrap().restart();
+    let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
+    assert_eq!(n, calls(&c.text).len());
+
     // A whole-log cut keeps both numbers of every export, as every `E` line.
     let c = cut(&log, &Options::default()).unwrap();
     assert_eq!(schema_numbers(c.text.lines()), schema_numbers(log.lines()));
