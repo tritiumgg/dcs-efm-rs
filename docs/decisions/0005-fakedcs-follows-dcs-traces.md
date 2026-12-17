@@ -1,7 +1,7 @@
 # ADR 0005: Make `FakeDcs` follow DCS's traced calls, with ground reads by contact
 
 **Date:** 2026-12-16
-**Status:** Accepted
+**Status:** Superseded by [ADR 0007](0007-ground-reads-stop-after-liftoff.md)
 
 ## Context
 

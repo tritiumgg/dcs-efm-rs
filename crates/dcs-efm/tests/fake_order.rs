@@ -433,10 +433,11 @@ fn lift_frames() -> Vec<LiftFrame> {
 }
 
 /// A ground-started probe that lifts itself off and lands again (the probe's lift
-/// mode, `probe-hot-lift`): DCS stops reading 105, 205 and 11 after 8 and 108 three
-/// frames after the last step the ground pushes on, while the aircraft is 0.19 m
-/// above its spawn height, and reads them again from the frame whose step the
-/// ground first pushes on at touchdown.
+/// mode, `probe-hot-lift`): DCS stops reading 105, 205 and 11 after 8 and 108 in
+/// the fourth frame after the last step the ground pushes on, while the aircraft
+/// is 0.19 m above its spawn height. It reads them again from the frame whose step
+/// the ground first pushes on at touchdown, and goes on reading them through later
+/// steps the ground does not push on.
 ///
 /// `the_ground_params_follow_ground_contact_in_the_traces` does not take this
 /// fixture: its contact rule latches at the first acceleration that is not free
@@ -487,6 +488,14 @@ fn the_ground_params_stop_after_liftoff_in_the_trace() {
         "{}",
         at(2177).height
     );
+
+    // After touchdown the reads go on through steps the ground does not push on.
+    let unpushed: Vec<u64> = frames
+        .iter()
+        .filter(|l| l.frame > 2177 && l.push.is_some() && !pushed(l))
+        .map(|l| l.frame)
+        .collect();
+    assert_eq!(unpushed, [2207, 2208, 2209, 2210, 2212, 2213, 2215, 2216]);
 }
 
 /// `FakeDcs` reads [`GROUND_TAIL`] in exactly the frames its snapshot puts on the

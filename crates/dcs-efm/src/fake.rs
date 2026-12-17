@@ -45,12 +45,14 @@ pub struct DcsSnapshot {
     pub posts: [EdFmSuspensionInfo; 4],
     /// Number of posts DCS reports.
     pub post_count: usize,
-    /// Whether the aircraft is in contact with the ground in this frame: the
-    /// ground pushes on this frame's step, or pushed on one of the last three
-    /// steps. In such a frame DCS reads parameters 105, 205 and 11 at the end of
-    /// its reads, and in no other frame [seen in DCS 2.9.33.31054: `cold.log`,
-    /// `air-contact.log` frames 14213-14228, `hot-lift.log` frames 347-351 and
-    /// 2176-2177].
+    /// Whether DCS counts the aircraft as in contact with the ground in this
+    /// frame. In such a frame DCS reads parameters 105, 205 and 11 at the end of
+    /// its reads, and in no other frame. In the traces this starts with the first
+    /// step the ground pushes on, holds through short stretches of steps it does
+    /// not push on, and ends a few frames after liftoff: in `hot-lift.log` the
+    /// last pushed step is frame 347 and the reads stop at frame 351 [seen in DCS
+    /// 2.9.33.31054: `cold.log`, `air-contact.log`, `hot-lift.log`]. The rule DCS
+    /// uses to end it is \[unverified\].
     pub on_ground: bool,
 }
 
@@ -168,8 +170,11 @@ const FRAME_DRAW_TAIL: [u32; 2] = [8, 108];
 /// when the aircraft leaves the ground: a probe that lifted itself off was last
 /// pushed by the ground in the step of frame 347, read it to frame 350, read only
 /// 8 and 108 in frames 351-2176 (at least 0.19 m above its spawn height), and read
-/// it again from frame 2177, the first step the ground pushed on at touchdown
-/// [seen in DCS 2.9.33.31054: `hot-lift.log`]. 105 and 11 also come earlier in
+/// it again from frame 2177, the first step the ground pushed on at touchdown, in
+/// every frame to the end of the cut (2267), also through the steps the ground did
+/// not push on as the probe settled (2207-2210, 2212-2213, 2215-2216) [seen in DCS
+/// 2.9.33.31054: `hot-lift.log`]. Which rule ends it, a count of steps without a
+/// push or a height, is \[unverified\]. 105 and 11 also come earlier in
 /// some frames of every start kind, on the ground and in the air, with the
 /// rotor-speed reads, which `FakeDcs` does not make.
 const GROUND_TAIL: [u32; 3] = [105, 205, 11];
