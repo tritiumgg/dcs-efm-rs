@@ -5,8 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use dcs_efm::fake::{DcsSnapshot, FakeDcs};
-use dcs_efm::replay::Call;
-use dcs_efm::replay::{Line, parse};
+use dcs_efm::replay::{Call, Line, parse};
 use dcs_efm::{Arg, CallRecord, DcsConfig, Efm, Export, Host, StartKind};
 
 static SEEN: Mutex<Vec<Export>> = Mutex::new(Vec::new());
@@ -34,7 +33,7 @@ static HOST: Host<Order> = Host::new();
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/dcs");
 
 /// The probe vehicle has three wheels; DCS reports three posts. A ground start
-/// is on its wheels; the traced air starts are not, for 200 frames.
+/// is in contact with the ground; the traced air starts are not, for 200 frames.
 fn probe_snapshot(kind: StartKind) -> DcsSnapshot {
     let mut s = DcsSnapshot::AT_REST;
     s.post_count = 3;
@@ -276,9 +275,9 @@ fn tail(frame: &[&Call]) -> Vec<u32> {
     ids[last + 1..].to_vec()
 }
 
-/// Each fixture frame after the spawn frame that ends with `ed_fm_simulate`: whether it reads
-/// [`GROUND_TAIL`] after 8 and 108, and whether the ground has pushed back by the
-/// next frame. The ground pushes back in a frame whose `ed_fm_set_current_state`
+/// Each fixture frame after the spawn frame that ends with `ed_fm_simulate`:
+/// whether it reads [`GROUND_TAIL`] after 8 and 108, and whether the ground has
+/// pushed back by the next frame. The ground pushes back in a frame whose `ed_fm_set_current_state`
 /// acceleration is not free fall (`ay` -9.81); the accelerations lag one frame.
 fn tails_and_contact(name: &str) -> Vec<(u64, bool, bool)> {
     let log = std::fs::read_to_string(Path::new(FIXTURES).join(name)).unwrap();
