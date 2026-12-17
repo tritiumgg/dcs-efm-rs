@@ -584,9 +584,30 @@ fn every_fixture_replays_with_one_start_per_spawn_and_every_call() {
         assert!(size <= FIXTURE_BUDGET, "{name}: {size} bytes");
         let log = std::fs::read_to_string(&path).unwrap();
 
+        let lines = parse(&log).unwrap();
+        // A spawn cut moves the schema lines it needs ahead of the spawn's first line
+        // and keeps the install-path call DCS makes before `ed_fm_configure`, so only
+        // those may come before the first `H` line, which is format 2.
+        let first = lines
+            .iter()
+            .position(|l| matches!(l, Line::Header(_)))
+            .unwrap_or_else(|| panic!("{name}: no H line"));
+        assert!(
+            lines[..first].iter().all(|l| match l {
+                Line::Schema(_) => true,
+                Line::Call(c) => c.export == Export::SetPluginDataInstallPath,
+                _ => false,
+            }),
+            "{name}: a line other than E or the install path before the first H line"
+        );
+        let Line::Header(h) = &lines[first] else {
+            unreachable!()
+        };
+        assert_eq!(h.format, 2, "{name}");
+
         let mut want = [0u64; EXPORTS.len()];
         let mut spawns = 0;
-        for l in parse(&log).unwrap() {
+        for l in lines {
             match l {
                 Line::Call(c) => want[c.export.index()] += 1,
                 Line::Header(_) => spawns += 1,
