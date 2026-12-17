@@ -12,8 +12,10 @@
 //! in the `H` line's `pre_init`, not written.
 //!
 //! Sampling: calls of the exports in [`ALWAYS`] are always written. Calls of every
-//! other export are written for the first 3,000 frames (18 s) after each
-//! `ed_fm_configure`, then in every 100th frame. In any frame, at most
+//! other export are written for the first [`FULL_FRAMES`] frames (18 s) after each
+//! `ed_fm_configure`, or [`lift::STEP_LOG_FRAMES`] (48 s) when the start call arms
+//! the lift mode's step profile ([`lift::Lift::log_frames`]), then in every 100th
+//! frame. In any frame, at most
 //! [`MAX_SAMPLED_PER_FRAME`] sampled calls other than `ed_fm_simulate` are written;
 //! the rest are counted in an `S` line. This bounds the log while the frame number
 //! stands still (pause, briefing screen).
@@ -44,7 +46,8 @@ use crate::sink::{BUFFER_BYTES, Sink};
 /// The probe's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Frames after each `ed_fm_configure` in which every call is written.
+/// Frames after each `ed_fm_configure` in which every call is written, unless the
+/// start call sets another window ([`lift::Lift::log_frames`]).
 pub const FULL_FRAMES: u64 = 3_000;
 /// After [`FULL_FRAMES`], every call of each frame whose number is a multiple of this
 /// is written.
@@ -92,6 +95,7 @@ struct Counters {
     seq: AtomicU64,
     frame: AtomicU64,
     configure_frame: AtomicU64,
+    window: AtomicU64,
     pre_init: AtomicU64,
     frame_sampled: AtomicU64,
     frame_skipped: AtomicU64,
@@ -104,6 +108,7 @@ static COUNTERS: Counters = Counters {
     seq: AtomicU64::new(0),
     frame: AtomicU64::new(0),
     configure_frame: AtomicU64::new(0),
+    window: AtomicU64::new(FULL_FRAMES),
     pre_init: AtomicU64::new(0),
     frame_sampled: AtomicU64::new(0),
     frame_skipped: AtomicU64::new(0),
@@ -139,15 +144,13 @@ fn t_ns() -> u64 {
 }
 
 /// True if a call of `e` in frame `frame` falls in the sample, before the per-frame
-/// cap. `None` for an export in [`ALWAYS`].
-pub fn in_sample(e: Export, frame: u64, configure_frame: u64) -> Option<bool> {
+/// cap, when every call is written for `window` frames after `configure_frame`.
+/// `None` for an export in [`ALWAYS`].
+pub fn in_sample(e: Export, frame: u64, configure_frame: u64, window: u64) -> Option<bool> {
     if ALWAYS.contains(&e) {
         None
     } else {
-        Some(
-            frame.saturating_sub(configure_frame) < FULL_FRAMES
-                || frame.is_multiple_of(SAMPLE_EVERY),
-        )
+        Some(frame.saturating_sub(configure_frame) < window || frame.is_multiple_of(SAMPLE_EVERY))
     }
 }
 
@@ -235,6 +238,7 @@ impl Efm for Probe {
         COUNTERS
             .configure_frame
             .store(COUNTERS.frame.load(Ordering::Relaxed), Ordering::Relaxed);
+        COUNTERS.window.store(FULL_FRAMES, Ordering::Relaxed);
         let sink = match SINK.get() {
             Some(s) => Some(*s),
             None => open_sink(cfg.install_path()).map(|s| *SINK.get_or_init(|| s)),
@@ -261,6 +265,9 @@ impl Efm for Probe {
 
     fn start(&mut self, kind: StartKind) {
         self.lift.start(kind);
+        COUNTERS
+            .window
+            .store(self.lift.log_frames(), Ordering::Relaxed);
     }
 
     fn set_world_state(&mut self, s: &WorldState) {
@@ -293,7 +300,12 @@ impl Efm for Probe {
             c.pre_init.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        let write = match in_sample(rec.export, frame, c.configure_frame.load(Ordering::Relaxed)) {
+        let write = match in_sample(
+            rec.export,
+            frame,
+            c.configure_frame.load(Ordering::Relaxed),
+            c.window.load(Ordering::Relaxed),
+        ) {
             None => true,
             Some(false) => false,
             Some(true) => {
@@ -352,16 +364,24 @@ mod tests {
 
     #[test]
     fn sampling_follows_the_rule() {
-        assert_eq!(in_sample(Export::GetParam, 2_999, 0), Some(true));
-        assert_eq!(in_sample(Export::GetParam, 3_001, 0), Some(false));
-        assert_eq!(in_sample(Export::GetParam, 3_100, 0), Some(true));
-        assert_eq!(in_sample(Export::GetParam, 5_001, 3_000), Some(true));
-        assert_eq!(in_sample(Export::SetDrawArgsV2, 3_001, 0), Some(false));
+        let w = FULL_FRAMES;
+        assert_eq!(in_sample(Export::GetParam, 2_999, 0, w), Some(true));
+        assert_eq!(in_sample(Export::GetParam, 3_001, 0, w), Some(false));
+        assert_eq!(in_sample(Export::GetParam, 3_100, 0, w), Some(true));
+        assert_eq!(in_sample(Export::GetParam, 5_001, 3_000, w), Some(true));
+        assert_eq!(in_sample(Export::SetDrawArgsV2, 3_001, 0, w), Some(false));
         assert_eq!(
-            in_sample(Export::WindVectorFieldDone, 3_001, 0),
+            in_sample(Export::WindVectorFieldDone, 3_001, 0, w),
             Some(false)
         );
-        assert_eq!(in_sample(Export::SetCommand, 3_001, 0), None);
-        assert_eq!(in_sample(Export::OnDamage, 99_999, 0), None);
+        assert_eq!(in_sample(Export::SetCommand, 3_001, 0, w), None);
+        assert_eq!(in_sample(Export::OnDamage, 99_999, 0, w), None);
+        // A wider window, as the step profile sets.
+        let w = lift::STEP_LOG_FRAMES;
+        assert_eq!(in_sample(Export::GetParam, 3_001, 0, w), Some(true));
+        assert_eq!(in_sample(Export::GetParam, 7_999, 0, w), Some(true));
+        assert_eq!(in_sample(Export::GetParam, 8_001, 0, w), Some(false));
+        assert_eq!(in_sample(Export::GetParam, 8_999, 1_000, w), Some(true));
+        assert_eq!(in_sample(Export::SetCommand, 8_001, 0, w), None);
     }
 }

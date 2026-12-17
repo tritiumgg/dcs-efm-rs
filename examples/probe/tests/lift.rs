@@ -8,7 +8,7 @@ use dcs_efm::axes::G;
 use dcs_efm::fake::{DcsSnapshot, FakeDcs, SPAWN_DT};
 use dcs_efm::{Host, StartKind};
 use efm_probe::Probe;
-use efm_probe::lift::LIFT_FUEL_KG;
+use efm_probe::lift::{LIFT_FUEL_KG, STEP_FUEL_KG, STEP_LOG_FRAMES};
 
 static HOST: Host<Probe> = Host::new();
 static LOCK: Mutex<()> = Mutex::new(());
@@ -17,8 +17,10 @@ static LOCK: Mutex<()> = Mutex::new(());
 const TERRAIN: f64 = 20.0;
 /// Model-origin height above the terrain at rest, m. Test value.
 const REST: f64 = 1.0;
-/// Frames flown after the spawn frame: 18 s of model time.
+/// Frames flown after the spawn frame for the lift profile: 18 s of model time.
 const FRAMES: usize = 3_000;
+/// Frames flown after the spawn frame for the step profile: 45 s of model time.
+const STEP_FRAMES: usize = 7_500;
 
 /// One flown frame: model time after the start, height above the rest height,
 /// vertical speed (up positive), and the loads read in that frame.
@@ -30,7 +32,7 @@ struct Sample {
     moment: [f64; 3],
 }
 
-fn fly(kind: StartKind, fuel: f64) -> Vec<Sample> {
+fn fly(kind: StartKind, fuel: f64, frames: usize) -> Vec<Sample> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::env::temp_dir().join(format!("efm-probe-lift-{}", std::process::id()));
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
@@ -51,8 +53,8 @@ fn fly(kind: StartKind, fuel: f64) -> Vec<Sample> {
     set(&mut snap, h, v);
     dcs.spawn(&install_c, kind, &snap, fuel);
     let mut t = SPAWN_DT;
-    let mut out = Vec::with_capacity(FRAMES);
-    for _ in 0..FRAMES {
+    let mut out = Vec::with_capacity(frames);
+    for _ in 0..frames {
         let f = dcs.frame(&snap, SPAWN_DT);
         // Level attitude: DCS body y is up.
         let a = f.force[1] / mass - G;
@@ -83,7 +85,7 @@ fn zero(s: &Sample) -> bool {
 
 #[test]
 fn an_armed_ground_start_climbs_holds_and_lands_inside_the_logged_window() {
-    let run = fly(StartKind::Hot, LIFT_FUEL_KG);
+    let run = fly(StartKind::Hot, LIFT_FUEL_KG, FRAMES);
     let top = run.iter().map(|s| s.height).fold(0.0, f64::max);
     assert!(top > 4.0, "highest {top}");
     let first_up = run.iter().position(|s| s.height > 0.0).unwrap();
@@ -121,13 +123,76 @@ fn an_armed_ground_start_climbs_holds_and_lands_inside_the_logged_window() {
 
 #[test]
 fn a_ground_start_with_other_fuel_stays_neutral() {
-    let run = fly(StartKind::Hot, 200.0);
+    let run = fly(StartKind::Hot, 200.0, FRAMES);
     assert!(run.iter().all(zero));
     assert!(run.iter().all(|s| s.height == 0.0));
 }
 
 #[test]
 fn an_air_start_with_the_marker_fuel_stays_neutral() {
-    let run = fly(StartKind::HotInAir, LIFT_FUEL_KG);
+    let run = fly(StartKind::HotInAir, LIFT_FUEL_KG, FRAMES);
     assert!(run.iter().all(zero));
+}
+
+#[test]
+fn a_step_start_climbs_through_the_holds_then_climbs_fast() {
+    let run = fly(StartKind::Hot, STEP_FUEL_KG, STEP_FRAMES);
+    let hold = (2.0 / SPAWN_DT) as usize;
+    for want in [0.05, 0.1, 0.2, 0.5] {
+        assert!(
+            run.windows(hold)
+                .any(|w| w.iter().all(|s| (s.height - want).abs() < 0.01)),
+            "no hold at {want}"
+        );
+    }
+    // The settle: the longest stretch on the ground between the 0.5 m hold and the
+    // fast climb.
+    let high = run.iter().position(|s| s.height > 0.45).unwrap();
+    let fast_high = run.iter().position(|s| s.height > 1.0).unwrap();
+    let (mut settle, mut settle_len, mut i) = (0, 0, high);
+    while i < fast_high {
+        let n = run[i..].iter().take_while(|s| s.height == 0.0).count();
+        if n > settle_len {
+            (settle, settle_len) = (i, n);
+        }
+        i += n.max(1);
+    }
+    assert!(
+        settle_len as f64 * SPAWN_DT > 2.5,
+        "settle {settle_len} frames"
+    );
+    let slow = run[..settle].iter().map(|s| s.up_speed).fold(0.0, f64::max);
+    assert!(slow < 0.07, "slow climb speed {slow}");
+    let first_up = run.iter().position(|s| s.height > 0.0).unwrap();
+    assert!(run[first_up].t > 4.0, "lifted at {}", run[first_up].t);
+    let fast_start = settle + settle_len;
+    let fast = run[fast_start..]
+        .iter()
+        .map(|s| s.up_speed)
+        .fold(0.0, f64::max);
+    assert!((0.9..=1.1).contains(&fast), "fast climb speed {fast}");
+    let top = run[fast_start..]
+        .iter()
+        .map(|s| s.height)
+        .fold(0.0, f64::max);
+    assert!((top - 2.0).abs() < 0.1, "top {top}");
+    // Touchdown: the first frame within 0.1 m of the rest height after the top.
+    let top_i = fast_start
+        + run[fast_start..]
+            .iter()
+            .position(|s| s.height == top)
+            .unwrap();
+    let down = top_i + run[top_i..].iter().position(|s| s.height <= 0.1).unwrap();
+    let first_zero = down + run[down..].iter().position(zero).unwrap();
+    assert!(
+        (first_zero as u64) < STEP_LOG_FRAMES,
+        "loads end at frame {first_zero}"
+    );
+    assert!(run[first_zero..].iter().all(zero), "loads after touchdown");
+    assert!(run[first_zero..].iter().all(|s| s.height <= 0.1));
+    assert!(run[..first_zero].iter().all(|s| !zero(s)), "loads before");
+    assert!(
+        run.iter().all(|s| s.moment.iter().all(|m| m.abs() < 1e-6)),
+        "a level, still aircraft needs no moment"
+    );
 }

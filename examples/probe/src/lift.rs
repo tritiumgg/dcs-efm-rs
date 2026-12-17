@@ -1,25 +1,41 @@
 //! The probe's lift mode: a ground-started probe climbs a few meters, holds, and
 //! lands again, so a log shows DCS's calls around liftoff and touchdown.
 //!
-//! The mode is armed by an internal fuel within [`ARM_TOLERANCE_KG`] of
-//! [`LIFT_FUEL_KG`] before a cold or hot start. DCS sends the mission's fuel through
+//! The mode is armed by an internal fuel within [`ARM_TOLERANCE_KG`] of a marker
+//! fuel before a cold or hot start: [`LIFT_FUEL_KG`] arms the lift profile,
+//! [`STEP_FUEL_KG`] the step profile. DCS sends the mission's fuel through
 //! `ed_fm_set_internal_fuel` before the start call [seen in DCS 2.9.33.31054:
 //! `fixtures/dcs/cold.log`, `hot.log`]. Any other fuel, and any air start, keeps the
 //! probe's neutral answers. Every number here is a made-up round test value.
 //!
-//! The profile runs on model time, the sum of `ed_fm_simulate`'s `dt` from the start:
-//! rest on the ground until [`T_LIFT_S`], take the rest height there, climb at
-//! [`CLIMB_RATE`] to [`HOLD_HEIGHT_M`] above it, hold for [`HOLD_S`], descend at
-//! [`DESCENT_RATE`], and once the height is within [`LANDED_M`] of the rest height
-//! return zero loads for the rest of the spawn. At [`T_END_S`] the loads go to zero
-//! whatever the phase. The height is `-position_ned.z - surface.height`.
+//! Both profiles run on model time, the sum of `ed_fm_simulate`'s `dt` from the
+//! start. The height is `-position_ned.z - surface.height`.
+//!
+//! The lift profile: rest on the ground until [`T_LIFT_S`], take the rest height
+//! there, climb at [`CLIMB_RATE`] to [`HOLD_HEIGHT_M`] above it, hold for [`HOLD_S`],
+//! descend at [`DESCENT_RATE`], and once the height is within [`LANDED_M`] of the
+//! rest height return zero loads for the rest of the spawn. At [`T_END_S`] the loads
+//! go to zero whatever the phase.
+//!
+//! The step profile lifts the probe in small steps, then fast, so a log shows where
+//! ground contact ends for each. Until [`STEP_T_LIFT_S`] it pushes up with
+//! [`GROUND_SHARE`] of the weight and levels the probe, which stays on the ground;
+//! the rest height is taken there. It then follows [`STEP_SEGMENTS`] from the rest
+//! height: a slow climb with holds, a descent to the rest height, a settle on the
+//! ground, a fast climb, a hold and a descent. Each move speeds up and slows down at
+//! [`STEP_ACCEL`]. In the last descent, once the height is within [`LANDED_M`] of the
+//! rest height, the loads are zero for the rest of the spawn. At [`STEP_T_END_S`]
+//! the loads go to zero whatever the phase. While this profile is armed, the probe
+//! logs every call for [`STEP_LOG_FRAMES`] frames ([`Lift::log_frames`]).
 
 use dcs_efm::axes::G;
 use dcs_efm::{Loads, MassState, StartKind, Surface, Vec3, WorldState};
 
 /// The internal fuel that arms the lift mode, kg. Test value.
 pub const LIFT_FUEL_KG: f64 = 123.0;
-/// How close the fuel must be to [`LIFT_FUEL_KG`], kg. Test value.
+/// The internal fuel that arms the step profile, kg. Test value.
+pub const STEP_FUEL_KG: f64 = 130.0;
+/// How close the fuel must be to a marker fuel, kg. Test value.
 pub const ARM_TOLERANCE_KG: f64 = 0.5;
 /// Model time on the ground before the climb, s. Test value.
 pub const T_LIFT_S: f64 = 2.0;
@@ -35,6 +51,48 @@ pub const DESCENT_RATE: f64 = 1.0;
 pub const LANDED_M: f64 = 0.1;
 /// Model time after which the loads are zero in any phase, s. Test value.
 pub const T_END_S: f64 = 14.5;
+/// Step profile: model time on the ground before the first climb, s. Test value.
+pub const STEP_T_LIFT_S: f64 = 4.0;
+/// Step profile: share of the weight the probe carries while on the ground. Test
+/// value.
+pub const GROUND_SHARE: f64 = 0.5;
+/// Step profile: acceleration at the start and end of each move, m/s2. Test value.
+pub const STEP_ACCEL: f64 = 1.0;
+/// Step profile: model time after which the loads are zero in any phase, s. Test
+/// value.
+pub const STEP_T_END_S: f64 = 45.0;
+/// Frames after the start call in which the probe logs every call while the step
+/// profile is armed: 48 s at a 0.006 s step. Test value.
+pub const STEP_LOG_FRAMES: u64 = 8_000;
+
+/// One part of the step profile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Segment {
+    /// Move to this height above the rest height, m, at most at this speed, m/s.
+    Move(f64, f64),
+    /// Hold the last height, s.
+    Hold(f64),
+    /// Push up with [`GROUND_SHARE`] of the weight and level the probe, s.
+    Ground(f64),
+}
+
+/// The step profile after [`STEP_T_LIFT_S`]. Test values.
+pub const STEP_SEGMENTS: [Segment; 13] = [
+    Segment::Move(0.05, 0.05),
+    Segment::Hold(2.0),
+    Segment::Move(0.1, 0.05),
+    Segment::Hold(2.0),
+    Segment::Move(0.2, 0.05),
+    Segment::Hold(2.0),
+    Segment::Move(0.5, 0.05),
+    Segment::Hold(2.0),
+    Segment::Move(0.0, 0.1),
+    Segment::Ground(3.0),
+    Segment::Move(2.0, 1.0),
+    Segment::Hold(1.0),
+    Segment::Move(0.0, 0.5),
+];
+
 /// Largest commanded vertical or horizontal acceleration, m/s2. Test value.
 pub const MAX_ACCEL: f64 = 3.0;
 /// Largest commanded angular acceleration, rad/s2. Test value.
@@ -54,7 +112,7 @@ pub const KD_RATE: f64 = 4.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lift {
     fuel: f64,
-    armed: bool,
+    profile: Profile,
     t: f64,
     rest: Option<f64>,
     landed: bool,
@@ -67,6 +125,126 @@ impl Default for Lift {
     fn default() -> Self {
         Self::NEUTRAL
     }
+}
+
+/// The profile a spawn flies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    /// Neutral answers.
+    Neutral,
+    /// The lift profile, armed by [`LIFT_FUEL_KG`].
+    Lift,
+    /// The step profile, armed by [`STEP_FUEL_KG`].
+    Steps,
+}
+
+/// What the step profile commands at one time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    /// Push up with [`GROUND_SHARE`] of the weight and level the probe.
+    Ground,
+    /// Track a height above the rest height, m, with its vertical speed, m/s, and
+    /// acceleration, m/s2, all up positive. `last` is true in the last descent and
+    /// after it.
+    Track {
+        /// Height above the rest height, m.
+        height: f64,
+        /// Vertical speed, m/s.
+        up_speed: f64,
+        /// Vertical acceleration, m/s2.
+        accel: f64,
+        /// In the last descent or after it.
+        last: bool,
+    },
+}
+
+/// A move of `d` m (at least 0) at most at `rate` m/s, speeding up and slowing down
+/// at [`STEP_ACCEL`]: its duration, and its distance, speed and acceleration `s`
+/// seconds after it starts.
+fn ramp(d: f64, rate: f64, s: f64) -> (f64, [f64; 3]) {
+    let mut rate = rate;
+    let mut ta = rate / STEP_ACCEL;
+    if d < rate * ta {
+        ta = (d / STEP_ACCEL).sqrt();
+        rate = STEP_ACCEL * ta;
+    }
+    let cruise = if rate > 0.0 {
+        (d - rate * ta) / rate
+    } else {
+        0.0
+    };
+    let total = 2.0 * ta + cruise;
+    let at = if s < ta {
+        [0.5 * STEP_ACCEL * s * s, STEP_ACCEL * s, STEP_ACCEL]
+    } else if s < ta + cruise {
+        [0.5 * STEP_ACCEL * ta * ta + rate * (s - ta), rate, 0.0]
+    } else if s < total {
+        let u = total - s;
+        [d - 0.5 * STEP_ACCEL * u * u, STEP_ACCEL * u, -STEP_ACCEL]
+    } else {
+        [d, 0.0, 0.0]
+    };
+    (total, at)
+}
+
+/// The step profile's command at time `tau` after [`STEP_T_LIFT_S`]. After the last
+/// segment it holds the rest height.
+pub fn step_reference(tau: f64) -> Command {
+    let mut start = 0.0;
+    let mut from = 0.0;
+    let last = STEP_SEGMENTS.len() - 1;
+    for (i, seg) in STEP_SEGMENTS.iter().enumerate() {
+        let s = tau - start;
+        let (len, cmd) = match *seg {
+            Segment::Move(to, rate) => {
+                let (len, [p, v, a]) = ramp((to - from).abs(), rate, s);
+                let sign = if to >= from { 1.0 } else { -1.0 };
+                let cmd = Command::Track {
+                    height: from + sign * p,
+                    up_speed: sign * v,
+                    accel: sign * a,
+                    last: i == last,
+                };
+                from = to;
+                (len, cmd)
+            }
+            Segment::Hold(len) => (
+                len,
+                Command::Track {
+                    height: from,
+                    up_speed: 0.0,
+                    accel: 0.0,
+                    last: false,
+                },
+            ),
+            Segment::Ground(len) => (len, Command::Ground),
+        };
+        if s < len {
+            return cmd;
+        }
+        start += len;
+    }
+    Command::Track {
+        height: from,
+        up_speed: 0.0,
+        accel: 0.0,
+        last: true,
+    }
+}
+
+/// The step profile's length after [`STEP_T_LIFT_S`], s.
+pub fn step_profile_s() -> f64 {
+    let mut from = 0.0;
+    STEP_SEGMENTS.iter().fold(0.0, |sum, seg| {
+        sum + match *seg {
+            Segment::Move(to, rate) => {
+                let len = ramp((to - from).abs(), rate, 0.0).0;
+                from = to;
+                len
+            }
+            Segment::Hold(len) | Segment::Ground(len) => len,
+        }
+    })
 }
 
 /// The commanded height and vertical speed (up positive) at time `tau` after the
@@ -125,7 +303,7 @@ impl Lift {
     /// Not armed, no state.
     pub const NEUTRAL: Self = Self {
         fuel: f64::NAN,
-        armed: false,
+        profile: Profile::Neutral,
         t: 0.0,
         rest: None,
         landed: false,
@@ -139,18 +317,42 @@ impl Lift {
         self.fuel = kg;
     }
 
-    /// The start call: arms the mode for a cold or hot start with the marker fuel.
+    /// The start call: arms a profile for a cold or hot start with its marker fuel.
     pub fn start(&mut self, kind: StartKind) {
-        self.armed =
-            kind != StartKind::HotInAir && (self.fuel - LIFT_FUEL_KG).abs() <= ARM_TOLERANCE_KG;
+        let near = |marker: f64| (self.fuel - marker).abs() <= ARM_TOLERANCE_KG;
+        self.profile = if kind == StartKind::HotInAir {
+            Profile::Neutral
+        } else if near(LIFT_FUEL_KG) {
+            Profile::Lift
+        } else if near(STEP_FUEL_KG) {
+            Profile::Steps
+        } else {
+            Profile::Neutral
+        };
         self.t = 0.0;
         self.rest = None;
         self.landed = false;
     }
 
-    /// Whether the mode is armed.
+    /// Whether a profile is armed.
     pub fn armed(&self) -> bool {
-        self.armed
+        self.profile != Profile::Neutral
+    }
+
+    /// The armed profile.
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    /// Frames after the start call in which the probe logs every call:
+    /// [`STEP_LOG_FRAMES`] while the step profile is armed, else
+    /// [`FULL_FRAMES`](crate::FULL_FRAMES).
+    pub fn log_frames(&self) -> u64 {
+        if self.profile == Profile::Steps {
+            STEP_LOG_FRAMES
+        } else {
+            crate::FULL_FRAMES
+        }
     }
 
     /// Whether the descent has reached the rest height.
@@ -173,10 +375,10 @@ impl Lift {
         self.mass = Some(*m);
     }
 
-    /// `ed_fm_simulate`: one step of `dt` seconds. Zero loads unless armed and in the
-    /// climb, hold or descent; zero loads on any non-finite input.
+    /// `ed_fm_simulate`: one step of `dt` seconds. Zero loads unless armed and in a
+    /// phase that commands loads; zero loads on any non-finite input.
     pub fn step(&mut self, dt: f64) -> Loads {
-        if !self.armed || self.landed || !dt.is_finite() {
+        if !self.armed() || self.landed || !dt.is_finite() {
             return Loads::ZERO;
         }
         self.t += dt;
@@ -192,6 +394,9 @@ impl Lift {
             || !finite(m.inertia)
         {
             return Loads::ZERO;
+        }
+        if self.profile == Profile::Steps {
+            return self.step_profile(&w, &m, height, up_speed);
         }
         if self.t < T_LIFT_S {
             return Loads::ZERO;
@@ -215,6 +420,40 @@ impl Lift {
         let a_e = clamp(-KD_HORIZONTAL * w.velocity_ned.y, MAX_ACCEL);
         // The force cancels gravity and adds the commanded acceleration; NED down is +z.
         control(&w, &m, Vec3::new(a_n, a_e, -(G + a_up)))
+    }
+
+    /// One step of the step profile, with checked inputs.
+    fn step_profile(&mut self, w: &WorldState, m: &MassState, height: f64, up: f64) -> Loads {
+        let ground = || control(w, m, Vec3::new(0.0, 0.0, -GROUND_SHARE * G));
+        if self.t >= STEP_T_END_S {
+            self.landed = true;
+            return Loads::ZERO;
+        }
+        if self.t < STEP_T_LIFT_S {
+            return ground();
+        }
+        let rest = *self.rest.get_or_insert(height);
+        match step_reference(self.t - STEP_T_LIFT_S) {
+            Command::Ground => ground(),
+            Command::Track {
+                height: h_ref,
+                up_speed: v_ref,
+                accel,
+                last,
+            } => {
+                if last && height - rest <= LANDED_M {
+                    self.landed = true;
+                    return Loads::ZERO;
+                }
+                let a_up = clamp(
+                    accel + KP_HEIGHT * (rest + h_ref - height) + KD_HEIGHT * (v_ref - up),
+                    MAX_ACCEL,
+                );
+                let a_n = clamp(-KD_HORIZONTAL * w.velocity_ned.x, MAX_ACCEL);
+                let a_e = clamp(-KD_HORIZONTAL * w.velocity_ned.y, MAX_ACCEL);
+                control(w, m, Vec3::new(a_n, a_e, -(G + a_up)))
+            }
+        }
     }
 }
 
@@ -257,6 +496,120 @@ mod tests {
         let mut l = Lift::NEUTRAL;
         l.start(StartKind::Hot);
         assert!(!l.armed(), "no fuel sent");
+    }
+
+    #[test]
+    fn each_marker_fuel_arms_its_profile() {
+        for (fuel, kind, want) in [
+            (LIFT_FUEL_KG, StartKind::Hot, Profile::Lift),
+            (STEP_FUEL_KG, StartKind::Hot, Profile::Steps),
+            (STEP_FUEL_KG + 0.5, StartKind::Cold, Profile::Steps),
+            (STEP_FUEL_KG - 0.5, StartKind::Hot, Profile::Steps),
+            (STEP_FUEL_KG + 0.6, StartKind::Hot, Profile::Neutral),
+            (STEP_FUEL_KG, StartKind::HotInAir, Profile::Neutral),
+            (126.5, StartKind::Hot, Profile::Neutral),
+        ] {
+            let mut l = Lift::NEUTRAL;
+            l.set_fuel(fuel);
+            l.start(kind);
+            assert_eq!(l.profile(), want, "{fuel} {kind:?}");
+        }
+    }
+
+    #[test]
+    fn the_log_window_follows_the_armed_profile() {
+        for (fuel, want) in [
+            (LIFT_FUEL_KG, crate::FULL_FRAMES),
+            (STEP_FUEL_KG, STEP_LOG_FRAMES),
+            (200.0, crate::FULL_FRAMES),
+        ] {
+            let mut l = Lift::NEUTRAL;
+            l.set_fuel(fuel);
+            l.start(StartKind::Hot);
+            assert_eq!(l.log_frames(), want, "{fuel}");
+        }
+        assert_eq!(Lift::NEUTRAL.log_frames(), crate::FULL_FRAMES);
+        let window_s = STEP_LOG_FRAMES as f64 * 0.006;
+        assert!(STEP_T_END_S < window_s, "{window_s}");
+    }
+
+    fn steps() -> Lift {
+        let mut l = Lift::NEUTRAL;
+        l.set_fuel(STEP_FUEL_KG);
+        l.start(StartKind::Hot);
+        l.set_world(&WorldState::ZERO);
+        l.set_surface(&Surface::default());
+        l.set_mass(&MASS);
+        l
+    }
+
+    #[test]
+    fn the_ground_phase_carries_half_the_weight_and_levels_the_probe() {
+        let mut l = steps();
+        let f = l.step(0.006);
+        assert!(
+            (f.force.z + GROUND_SHARE * MASS.mass * G).abs() < 1e-9,
+            "{f:?}"
+        );
+        assert_eq!((f.force.x, f.force.y), (0.0, 0.0));
+        assert_eq!(f.moment, Vec3::ZERO);
+        let tilted = Quat::from_euler(dcs_efm::Euler {
+            roll: 0.1,
+            pitch: 0.1,
+            yaw: 0.0,
+        });
+        l.set_world(&WorldState {
+            attitude: tilted,
+            ..WorldState::ZERO
+        });
+        let f = l.step(0.006);
+        assert!(f.moment.x < 0.0 && f.moment.y < 0.0, "{f:?}");
+        // The force stays vertical in the world.
+        let up = tilted.rotate(f.force);
+        assert!((up.z + GROUND_SHARE * MASS.mass * G).abs() < 1e-9, "{up:?}");
+        assert!(up.x.abs() < 1e-9 && up.y.abs() < 1e-9, "{up:?}");
+    }
+
+    #[test]
+    fn the_step_reference_climbs_in_steps_then_fast() {
+        let track = |tau: f64| match step_reference(tau) {
+            Command::Track {
+                height, up_speed, ..
+            } => Some((height, up_speed)),
+            Command::Ground => None,
+        };
+        assert_eq!(track(0.0), Some((0.0, 0.0)));
+        let mut heights = Vec::new();
+        let mut tau = 0.0;
+        let mut max_slow: f64 = 0.0;
+        let mut max_fast: f64 = 0.0;
+        let mut ground = false;
+        while tau < step_profile_s() {
+            match track(tau) {
+                Some((h, v)) if !ground => {
+                    max_slow = max_slow.max(v.abs());
+                    heights.push(h);
+                }
+                Some((_, v)) => max_fast = max_fast.max(v),
+                None => ground = true,
+            }
+            tau += 0.006;
+        }
+        assert!(ground);
+        assert!(max_slow <= 0.1 + 1e-9, "{max_slow}");
+        assert!((max_fast - 1.0).abs() < 1e-9, "{max_fast}");
+        let top = heights.iter().copied().fold(0.0, f64::max);
+        assert!((top - 0.5).abs() < 1e-9, "{top}");
+        assert!(STEP_T_LIFT_S + step_profile_s() < STEP_T_END_S);
+        assert_eq!(
+            step_reference(step_profile_s() + 1.0),
+            Command::Track {
+                height: 0.0,
+                up_speed: 0.0,
+                accel: 0.0,
+                last: true
+            }
+        );
     }
 
     #[test]
