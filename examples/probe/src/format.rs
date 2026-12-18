@@ -47,9 +47,9 @@
 //!   ends, because the frame passed the probe's per-frame cap.
 //! - `D`: the entries of a draw-argument array, passed to the draw-argument export
 //!   `export`, that differ on entry from what the probe left there after its previous
-//!   call to that export. The first call lists every nonzero entry. `index` is the
-//!   entry's 0-based index, in increasing order, and `value` its `float`. `t_ns` and
-//!   `frame` are those of the call.
+//!   call to that export. The first call lists every entry that is not `+0.0`.
+//!   `index` is the entry's 0-based index, in increasing order, and `value` its
+//!   `float`. `t_ns` and `frame` are those of the call.
 //!
 //! Every line stands alone apart from a `C` line's schema, so a log keeps parsing
 //! with any of its `C` or `D` lines removed, as long as every `E` line stays.

@@ -7,8 +7,9 @@
 //! The log format is in [`format`](mod@format). The log goes to `<DCS user folder>\Logs\
 //! efm-probe-<unix seconds>.log` ([`paths`]).
 //!
-//! Allocation: only in the first `ed_fm_configure` (buffers, file, writer thread) and
-//! on the writer thread. A call traced before the first `ed_fm_configure` is counted
+//! Allocation: only in `ed_fm_configure` and on the writer thread. Each
+//! `ed_fm_configure` allocates the [`draw`] copies; the first also allocates the
+//! buffers, the file and the writer thread. A call traced before the first `ed_fm_configure` is counted
 //! in the `H` line's `pre_init`, not written.
 //!
 //! Sampling: calls of the exports in [`ALWAYS`] are always written. Calls of every
@@ -19,15 +20,20 @@
 //! [`MAX_SAMPLED_PER_FRAME`] sampled calls other than `ed_fm_simulate` are written;
 //! the rest are counted in an `S` line. This bounds the log while the frame number
 //! stands still (pause, briefing screen).
+//!
+//! Draw arguments: a draw-argument call's `D` line ([`draw`]) is written when the
+//! call's `C` line is, under the same rule, before it. A start with the marker
+//! fuel [`draw::DRAW_FUEL_KG`] arms the [`draw`] marker mode.
 
 #![deny(unsafe_code)]
 
+pub mod draw;
 pub mod format;
 pub mod lift;
 pub mod paths;
 pub mod sink;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -35,9 +41,11 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use dcs_efm::{
-    Arg, CallRecord, DcsConfig, ED_HEADER_REVISION, EXPORTS, Efm, Export, Loads, MassState,
-    StartKind, Surface, WorldState,
+    Arg, CallRecord, DcsConfig, DrawArgs, ED_HEADER_REVISION, EXPORTS, Efm, Export, Loads,
+    MassState, StartKind, Surface, WorldState,
 };
+
+use crate::draw::Draw;
 
 use crate::format::{Header, Schemas, Stamp};
 use crate::lift::Lift;
@@ -226,11 +234,60 @@ fn write_call(
     schemas.write_call(w, stamp, rec)
 }
 
+/// Whether a call of `e` in frame `frame` is written. With `count`, a sampled call
+/// counts against the per-frame cap, and one past the cap is counted as skipped;
+/// without it, the cap is only read.
+fn written(e: Export, frame: u64, count: bool) -> bool {
+    let c = &COUNTERS;
+    match in_sample(
+        e,
+        frame,
+        c.configure_frame.load(Ordering::Relaxed),
+        c.window.load(Ordering::Relaxed),
+    ) {
+        None => true,
+        Some(false) => false,
+        // A frame's ed_fm_simulate is never capped: it ends the frame.
+        Some(true) if e == Export::Simulate => true,
+        Some(true) if !count => c.frame_sampled.load(Ordering::Relaxed) < MAX_SAMPLED_PER_FRAME,
+        Some(true) => {
+            if c.frame_sampled.fetch_add(1, Ordering::Relaxed) < MAX_SAMPLED_PER_FRAME {
+                true
+            } else {
+                c.frame_skipped.fetch_add(1, Ordering::Relaxed);
+                false
+            }
+        }
+    }
+}
+
 /// The probe's flight model: neutral answers (zero loads, no mass change, every
 /// parameter 0, no balance) unless the [`lift`] mode is armed; then only the loads
-/// change. Each instance keeps its own lift state.
+/// change. The [`draw`] marker mode writes the draw arguments. Each instance keeps
+/// its own lift and draw state.
 pub struct Probe {
     lift: Lift,
+    fuel: f64,
+    /// A `RefCell` because DCS's draw calls reach the probe through `&self`.
+    draw: RefCell<Draw>,
+}
+
+impl Probe {
+    /// One draw-argument call: logs the changed entries and, in the marker mode,
+    /// writes the marker.
+    fn draw_call(&self, cockpit: bool, out: &mut DrawArgs<'_>) {
+        let export = draw::export(cockpit, out);
+        let frame = COUNTERS.frame.load(Ordering::Relaxed);
+        let sink = SINK
+            .get()
+            .copied()
+            .filter(|_| written(export, frame, false));
+        self.draw.borrow_mut().call(export, out, |entries| {
+            if let Some(sink) = sink {
+                sink.line(|w| format::write_draw(w, t_ns(), frame, export.name(), entries));
+            }
+        });
+    }
 }
 
 impl Efm for Probe {
@@ -256,15 +313,19 @@ impl Efm for Probe {
         }
         Probe {
             lift: Lift::NEUTRAL,
+            fuel: f64::NAN,
+            draw: RefCell::new(Draw::new()),
         }
     }
 
     fn set_internal_fuel(&mut self, kg: f64) {
+        self.fuel = kg;
         self.lift.set_fuel(kg);
     }
 
     fn start(&mut self, kind: StartKind) {
         self.lift.start(kind);
+        self.draw.get_mut().start(self.fuel);
         COUNTERS
             .window
             .store(self.lift.log_frames(), Ordering::Relaxed);
@@ -286,6 +347,14 @@ impl Efm for Probe {
         self.lift.step(dt)
     }
 
+    fn draw_args(&self, out: &mut DrawArgs<'_>) {
+        self.draw_call(false, out);
+    }
+
+    fn fc3_cockpit_draw_args(&self, out: &mut DrawArgs<'_>) {
+        self.draw_call(true, out);
+    }
+
     fn trace(rec: &CallRecord<'_>) {
         let t = t_ns();
         let c = &COUNTERS;
@@ -300,26 +369,7 @@ impl Efm for Probe {
             c.pre_init.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        let write = match in_sample(
-            rec.export,
-            frame,
-            c.configure_frame.load(Ordering::Relaxed),
-            c.window.load(Ordering::Relaxed),
-        ) {
-            None => true,
-            Some(false) => false,
-            Some(true) => {
-                // A frame's ed_fm_simulate is never capped: it ends the frame.
-                if rec.export == Export::Simulate
-                    || c.frame_sampled.fetch_add(1, Ordering::Relaxed) < MAX_SAMPLED_PER_FRAME
-                {
-                    true
-                } else {
-                    c.frame_skipped.fetch_add(1, Ordering::Relaxed);
-                    false
-                }
-            }
-        };
+        let write = written(rec.export, frame, true);
         if rec.export == Export::Simulate {
             c.frame_sampled.store(0, Ordering::Relaxed);
             let skipped = c.frame_skipped.swap(0, Ordering::Relaxed);
