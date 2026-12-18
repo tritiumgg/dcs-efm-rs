@@ -127,6 +127,19 @@ pub trait Efm: Sized + Send + 'static {
 
     /// `ed_fm_refueling_add_fuel`. The default does what the header says DCS does
     /// when the export is missing: `set_internal_fuel(internal_fuel() + kg)`.
+    ///
+    /// A ground-crew refuel of a parked aircraft with engines off arrives as calls
+    /// of 2.0 each, one every 16-17 frames (about 0.1 s of model time: 10 calls,
+    /// so 20 of the amount, per second of model time), from about 37 s after the
+    /// spawn \[seen in DCS\] (DCS 2.9.34, `fixtures/dcs/refuel.log`, a probe tipped
+    /// about 0.7 rad in bank). The probe kept the mission's 50 kg in its own state
+    /// but did not override `internal_fuel` or this method, so it answered
+    /// `ed_fm_get_internal_fuel` with the default 0 and its fuel never rose. It got
+    /// 1,169 calls (2,338 in all) for a request of about 150 to a 200 kg tank, still
+    /// coming when the spawn ended. That DCS stops on the fuel the DLL reports is
+    /// \[unverified\], so report the fuel through `internal_fuel`. That `kg` is
+    /// kilograms is \[unverified\]: the trace shows no stop to compare with the
+    /// request.
     fn refuel_add(&mut self, kg: f64) {
         self.set_internal_fuel(self.internal_fuel() + kg);
     }
