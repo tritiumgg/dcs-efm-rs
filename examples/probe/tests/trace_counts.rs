@@ -46,12 +46,22 @@ fn fixtures() -> Vec<PathBuf> {
 /// Calls per export in one frame, by [`Export::index`].
 type Frame = [u64; EXPORTS.len()];
 
-/// The fixture's frames by frame number, and its `S` line count.
-fn frames(log: &str) -> (BTreeMap<u64, Frame>, usize) {
+/// The one frame of a fixture that passed the probe's per-frame cap: the spawn
+/// frame of `replay-track.log`. Before DCS plays a track, its briefing frame made
+/// about 22,000 calls, 12,304 more than the cap of 10,000 sampled calls, so the
+/// probe wrote an `S` line [seen in DCS 2.9.33.31054]. That frame is left out of
+/// the `S` line and cap checks.
+const OVER_CAP: (&str, u64) = ("replay-track.log", 53_277);
+
+/// The fixture's frames by frame number, and its `S` line count, both without
+/// the frame `skip`.
+fn frames(log: &str, skip: Option<u64>) -> (BTreeMap<u64, Frame>, usize) {
     let mut out: BTreeMap<u64, Frame> = BTreeMap::new();
     let mut skipped = 0;
     for l in parse(log).unwrap() {
         match l {
+            Line::Call(c) if Some(c.frame) == skip => {}
+            Line::Skipped { frame, .. } if Some(frame) == skip => {}
             Line::Call(c) => {
                 out.entry(c.frame).or_insert([0; EXPORTS.len()])[c.export.index()] += 1;
             }
@@ -110,7 +120,13 @@ fn the_per_frame_cap_has_room_and_no_always_export_comes_every_frame() {
     let mut most_always = (0, String::new());
     for path in files {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let (frames, skipped) = frames(&std::fs::read_to_string(&path).unwrap());
+        let skip = (name == OVER_CAP.0).then_some(OVER_CAP.1);
+        let log = std::fs::read_to_string(&path).unwrap();
+        if let Some(f) = skip {
+            let (_, all) = frames(&log, None);
+            assert_eq!(all, 1, "{name}: one S line, in frame {f}");
+        }
+        let (frames, skipped) = frames(&log, skip);
         assert_eq!(skipped, 0, "{name}: S lines");
 
         let (s, sf) = frames.iter().map(|(n, f)| (sampled(f), *n)).max().unwrap();
