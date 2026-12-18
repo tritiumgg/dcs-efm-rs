@@ -36,11 +36,15 @@ declare_plugin(self_ID,
 mount_vfs_sound_path(current_mod_path .. "/Sounds")
 
 dofile(current_mod_path .. "/probe_vehicle.lua")
-PROBE_FM[1] = self_ID
-PROBE_FM[2] = "efm_probe"
 
 -- make_flyable(type name, cockpit scripts folder, {plugin id, EFM DLL name, ...},
 -- radio menu): the third argument names efm_probe as the vehicle's EFM [seen in DCS 2.9.33].
-make_flyable("efm-probe", current_mod_path .. "/Cockpit/Scripts/", PROBE_FM, current_mod_path .. "/comm.lua")
+-- Each post variant is its own type on the same DLL; whether DCS flies more than one
+-- type on one EFM DLL is [unverified].
+for _, v in ipairs(PROBE_VARIANTS) do
+	v.fm[1] = self_ID
+	v.fm[2] = "efm_probe"
+	make_flyable(v.name, current_mod_path .. "/Cockpit/Scripts/", v.fm, current_mod_path .. "/comm.lua")
+end
 
 plugin_done()
