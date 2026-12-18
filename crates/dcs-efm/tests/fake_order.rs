@@ -619,6 +619,77 @@ fn no_height_speed_or_time_rule_ends_the_ground_reads_in_the_step_trace() {
     assert!((1689..=1710).all(|f| !at(f).pushed()));
 }
 
+/// The probe on DCS's `MI-24W` shape, level, through a spawn bounce, three slow
+/// lift-offs and three touchdowns at 0.1, 0.25 and 0.5 m/s (`probe-hot-contact`,
+/// DCS 2.9.34.31370): the ground reads change on the same grid. No rule on the
+/// main posts' height gives the slow stops: each comes with both main posts lower
+/// than at a check three frames after the first touchdown, still descending,
+/// where the reads went on. The main posts are taken at `main_gear_pos` of the
+/// probe's Lua, (-1, -1, +-1) m in body axes; that DCS places them there is not in
+/// the log.
+#[test]
+fn no_main_post_height_rule_ends_the_ground_reads_on_the_mi_24w_shape() {
+    let (spawn, frames) = lift_frames("contact.log");
+    let at = |rel: u64| frames.iter().find(|l| l.frame == spawn + rel).unwrap();
+    let changes: Vec<(u64, bool)> = frames
+        .windows(2)
+        .filter(|w| w[1].frame == w[0].frame + 1 && w[1].reads != w[0].reads)
+        .map(|w| (w[1].frame - spawn, w[1].reads))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (14, false),
+            (34, true),
+            (47, false),
+            (284, true),
+            (324, false),
+            (441, true),
+            (2671, false),
+            (5534, true),
+            (8561, false),
+            (10947, true),
+            (13674, false),
+            (15917, true)
+        ]
+    );
+    assert!(at(1).reads);
+    for &(f, _) in &changes {
+        assert!(CONTACT_GRID.contains(&(f % 10)), "frame {f}");
+    }
+
+    // The spawn bounce: the reads come back at 34 with the CG 1.52 m above the
+    // ground (0.95 m at the spawn) and rising at 2.9 m/s.
+    assert!(at(34).height > 1.5 && at(34).up_speed > 2.8);
+
+    // The height of a body point (x, y, z) above the ground. `roll` and `pitch` are
+    // the asin of the world-up parts of the body's z and x axes, and the world-up
+    // parts of the three body axes form a unit vector.
+    let point = |l: &LiftFrame, (x, y, z): (f64, f64, f64)| {
+        let (sp, sr) = (l.pitch.sin(), l.roll.sin());
+        l.height + x * sp + z * sr + y * (1.0 - sp * sp - sr * sr).sqrt()
+    };
+    let mains = |l: &LiftFrame| point(l, (-1.0, -1.0, -1.0)).min(point(l, (-1.0, -1.0, 1.0)));
+
+    // The slow lift-offs: every stop at the same CG height, up speed and main post
+    // height, level.
+    let stops = [2671, 8561, 13674];
+    for f in stops {
+        let l = at(f);
+        assert!((l.height - 1.2326).abs() < 2e-4, "{f}: {}", l.height);
+        assert!((0.010..0.014).contains(&l.up_speed), "{f}: {}", l.up_speed);
+        assert!(l.roll.abs().max(l.pitch.abs()) < 0.005, "{f}");
+        assert!((mains(l) - 0.2297).abs() < 2e-4, "{f}: {}", mains(l));
+    }
+    // Three frames after the first touchdown, still descending, the reads go on
+    // with both main posts more than 8 mm higher than at every stop.
+    let l = at(5537);
+    assert!(l.reads && l.up_speed < -0.08, "{}", l.up_speed);
+    for f in stops {
+        assert!(mains(l) > mains(at(f)) + 0.008, "{f}: {}", mains(l));
+    }
+}
+
 /// The changes in `hot-lift.log` and `air-contact.log` are on the same grid as in
 /// `hot-steps.log`.
 #[test]
@@ -889,7 +960,7 @@ const UH60A_FIXTURES: [&str; 20] = [
 
 /// The fixtures of the probe on DCS's `MI-24W` shape, whose collision shell has
 /// the wheel cells its posts name.
-const MI24W_FIXTURES: [&str; 2] = ["detach.log", "refuel-stop.log"];
+const MI24W_FIXTURES: [&str; 3] = ["contact.log", "detach.log", "refuel-stop.log"];
 
 #[test]
 fn on_the_mi_24w_shape_only_the_nose_post_reports_a_load() {
