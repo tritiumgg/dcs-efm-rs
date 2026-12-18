@@ -889,7 +889,7 @@ const UH60A_FIXTURES: [&str; 20] = [
 
 /// The fixtures of the probe on DCS's `MI-24W` shape, whose collision shell has
 /// the wheel cells its posts name.
-const MI24W_FIXTURES: [&str; 1] = ["refuel-stop.log"];
+const MI24W_FIXTURES: [&str; 2] = ["detach.log", "refuel-stop.log"];
 
 #[test]
 fn on_the_mi_24w_shape_only_the_nose_post_reports_a_load() {

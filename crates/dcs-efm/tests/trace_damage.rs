@@ -1,6 +1,8 @@
 //! What DCS 2.9.34 passes an EFM through `ed_fm_on_damage` when explosions hit
 //! the aircraft: `fixtures/dcs/damage.log`, a `probe-hot-damage` spawn of the
-//! probe, cut to the frames around each frame with `ed_fm_on_damage` calls.
+//! probe, cut to the frames around each frame with `ed_fm_on_damage` calls; and
+//! `fixtures/dcs/detach.log`, a `probe-hot-detach` spawn in which the tail cell
+//! fails and the probe lives.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -171,5 +173,86 @@ fn dcs_removes_no_mass_through_the_damage_and_the_tail_falls_only_at_the_end() {
         all[last_damage..]
             .iter()
             .all(|c| c.export != Export::SetCurrentMassState)
+    );
+}
+
+#[test]
+fn dcs_removes_no_mass_when_the_tail_cell_fails_and_the_aircraft_lives() {
+    // `fixtures/dcs/detach.log`: a `probe-hot-detach` spawn of `efm-probe-detach`
+    // on DCS's `MI-24W` shape, level, with a weak TAIL cell (55) and five blasts
+    // of rising power at a zone meant for the tail boom.
+    let all = calls("detach.log");
+    let d = damage(&all);
+    let start = all.iter().find(|c| c.export == Export::Configure).unwrap();
+
+    // `ed_fm_on_damage` in eight frames: three before the first blast, then one
+    // per blast, about 2.2 s apart.
+    let mut per_frame: BTreeMap<u64, usize> = BTreeMap::new();
+    for &(f, _, _) in &d {
+        *per_frame.entry(f - start.frame).or_default() += 1;
+    }
+    assert_eq!(
+        per_frame.into_iter().collect::<Vec<_>>(),
+        [
+            (31, 2),
+            (134, 1),
+            (171, 1),
+            (997, 20),
+            (1364, 20),
+            (1731, 21),
+            (2097, 19),
+            (2464, 19)
+        ]
+    );
+
+    // The TAIL cell is 1 after the first two blasts and 0, twice, at the third
+    // (1,731 frames, 10.4 s, after the configure); later calls do not list it.
+    let tail: Vec<(u64, f64)> = d
+        .iter()
+        .filter(|x| x.1 == 55)
+        .map(|x| (x.0 - start.frame, x.2))
+        .collect();
+    assert_eq!(tail, [(997, 1.0), (1364, 1.0), (1731, 0.0), (1731, 0.0)]);
+
+    // The probe lives: DCS keeps calling `ed_fm_simulate` to the frame before its
+    // `ed_fm_release`, 6,802 frames (40.8 s) after the configure, and the probe is
+    // still level (bank 0.016 rad) at the last kept frame before it.
+    let release = all.iter().find(|c| c.export == Export::Release).unwrap();
+    assert_eq!(release.frame - start.frame, 6802);
+    let last_sim = all
+        .iter()
+        .rev()
+        .find(|c| c.export == Export::Simulate)
+        .unwrap();
+    assert_eq!(last_sim.frame - start.frame, 6790);
+    let last_body = all
+        .iter()
+        .rev()
+        .find(|c| c.export == Export::SetCurrentStateBodyAxis)
+        .unwrap();
+    let roll = last_body.arg("roll").and_then(Value::f64).unwrap();
+    assert!((roll - 0.016).abs() < 0.001, "{roll}");
+
+    // DCS reports 1000 kg in every `ed_fm_set_current_mass_state` of the cut,
+    // before and after the tail cell fails, to the end; the probe pushes no mass
+    // change.
+    let mass: Vec<(u64, f64)> = all
+        .iter()
+        .filter(|c| c.export == Export::SetCurrentMassState)
+        .map(|c| {
+            (
+                c.frame - start.frame,
+                c.arg("mass").and_then(Value::f64).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(mass.len(), 38);
+    assert!(mass.iter().all(|&(_, m)| m == 1000.0), "{mass:?}");
+    assert!(mass.iter().any(|&(f, _)| f > 1731 + 1000));
+    assert!(
+        all.iter()
+            .filter(|c| c.export == Export::ChangeMass)
+            .all(|c| c.out("ret").and_then(Value::bool_byte) == Some(0)
+                && c.arg("delta_mass").and_then(Value::f64) == Some(0.0))
     );
 }

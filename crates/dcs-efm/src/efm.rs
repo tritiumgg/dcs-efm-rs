@@ -68,15 +68,18 @@ pub trait Efm: Sized + Send + 'static {
     /// `ed_fm_change_mass`: the next mass change, or `None` when there is none.
     /// The binding calls it once per DCS call, while it returns `Some`.
     ///
-    /// For the probe, a test vehicle whose shape DCS reports as a "Corrupt damage
-    /// model", DCS 2.9.34 reported the same mass in every
-    /// `ed_fm_set_current_mass_state` up to the frame before the burst that destroyed
-    /// it, after two bursts of 30 `ed_fm_on_damage` calls that took cells 3, 4 and 63
-    /// to 0, while the probe pushed no change \[seen in DCS\]
-    /// (`fixtures/dcs/damage.log`, a probe tipped about 0.7 rad in bank). No mass
-    /// report follows the last burst, where its droppable tail cell reached 0, so
-    /// whether DCS removes mass when a part detaches, and so whether a DLL that
-    /// pushes a negative change here removes it twice, is \[unverified\].
+    /// DCS removed no mass when the probe's tail cell failed: on the stock
+    /// `MI-24W` shape, with a weak, droppable TAIL cell (55), `ed_fm_on_damage`
+    /// took cell 55 to 0 at the third of five blasts, the probe lived to the end of
+    /// the spawn 30 s later, and DCS reported the same 1000 kg in every
+    /// `ed_fm_set_current_mass_state` before and after, while the probe pushed no
+    /// change \[seen in DCS\] (DCS 2.9.34, `fixtures/dcs/detach.log`; DCS reports
+    /// that test vehicle as a "Corrupt damage model"). The log holds no detach
+    /// event, so whether the shape's tail detached, and so whether DCS removes mass
+    /// on a detach, and whether a DLL that pushes a negative change here then
+    /// removes it twice, is \[unverified\]. Through damage that destroyed the probe
+    /// on the `uh-60a` shape, the mass also stayed the same up to the frame before
+    /// the last burst (`fixtures/dcs/damage.log`).
     fn next_mass_change(&mut self) -> Option<MassChange> {
         None
     }
