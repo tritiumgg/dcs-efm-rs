@@ -122,6 +122,9 @@ end
 -- Cockpit/ScriptsNoShape, whose mainpanel_init.lua names no cockpit shape;
 -- entry.lua passes a variant's cockpit field to make_flyable. Whether DCS spawns
 -- it is [unverified].
+-- efm-probe-nowave is efm-probe-fixed whose rotor sound_name names the sdef
+-- EfmProbeNoWave, whose wave names a file the mod does not ship. Whether DCS
+-- logs the missing wave, or spawns the type, is [unverified].
 -- Shape and wreck names are stock names in DCS's base install,
 -- Bazar/World/Shapes (read from ED's files), not test values.
 PROBE_VARIANTS =
@@ -209,6 +212,23 @@ PROBE_VARIANTS =
 		},
 	},
 	{
+		name          = "efm-probe-nowave",
+		display_name  = "EFM Probe No Wave",
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		sound_name    = "Aircrafts/Engines/EfmProbeNoWave",
+		damage        = probe_damage(MI24W_FIXED_CELLS, "mi-24v-tail"),
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
+		-- pos repeats the gear positions above; the left wheel mirrors main_gear_pos.
+		suspension    =
+		{
+			probe_wheel(0, 1, 83, {collision_shell_name = "FRONT_WHEEL", pos = {3.0, -1.0, 0.0}}), -- pos: test value, m
+			probe_wheel(5, 6, 84, {collision_shell_name = "LEFT_WHEEL", pos = {-1.0, -1.0, -1.0}}), -- pos: test value, m
+			probe_wheel(3, 4, 85, {collision_shell_name = "RIGHT_WHEEL", pos = {-1.0, -1.0, 1.0}}), -- pos: test value, m
+		},
+	},
+	{
 		name          = "efm-probe-detach",
 		display_name  = "EFM Probe Detach",
 		shape         = "MI-24W",
@@ -274,7 +294,8 @@ local function add_probe(v)
 		-- The rotor and engine sounds, in the form of ED's SA342 and OH-58D definitions:
 		-- each names Sounds/sdef/<name>.sdef of the mod (read from ED's files)
 		-- [unverified]. Which parameters DCS reads to drive them is [unverified].
-		sound_name     = "Aircrafts/Engines/EfmProbeRotor",
+		-- A variant's sound_name field names its own rotor sound.
+		sound_name     = v.sound_name or "Aircrafts/Engines/EfmProbeRotor",
 		rotor_pos      = {0.0, 2.0, 0.0}, -- test value, m
 		engines_count  = 1, -- test value
 		thrust_correction = 1.0, -- test value

@@ -144,3 +144,105 @@ test("entry.lua flies efm-probe-noshape with its folder and every other type wit
 	end
 	assert(cockpits["efm-probe-noshape"], "entry.lua does not fly efm-probe-noshape")
 end)
+
+-- Returns the table add_aircraft got for a type name.
+local function added(name)
+	for _, t in ipairs(ADDED) do
+		if t.Name == name then
+			return t
+		end
+	end
+end
+
+-- Runs Sounds/sdef/<name>.sdef and returns the globals it sets, or nil if there is no such file.
+local function sdef(name)
+	local chunk = loadfile(MOD_DIR .. "/Sounds/sdef/" .. name .. ".sdef")
+	if not chunk then
+		return nil
+	end
+	local env = {}
+	setfenv(chunk, env)
+	chunk()
+	return env
+end
+
+local function shell_quote(s)
+	return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+-- The files under Sounds/ named by an sdef's wave, a path relative to Sounds/
+-- without extension (read from ED's files), with any extension or none.
+local function wave_files(wave)
+	local dir, base = ("/" .. wave):match("^(.*)/([^/]*)$")
+	local found = {}
+	local p = assert(io.popen("find " .. shell_quote(MOD_DIR .. "/Sounds" .. dir) .. " -maxdepth 1 -type f 2>/dev/null"))
+	for l in p:lines() do
+		local file = l:match("[^/]*$")
+		if file == base or file:sub(1, #base + 1) == base .. "." then
+			found[#found + 1] = l
+		end
+	end
+	p:close()
+	return found
+end
+
+local NOWAVE_SOUND = "Aircrafts/Engines/EfmProbeNoWave"
+
+test("efm-probe-nowave is efm-probe-fixed with the EfmProbeNoWave rotor sound", function()
+	local v = assert(variant("efm-probe-nowave"), "no variant efm-probe-nowave")
+	local f = assert(variant("efm-probe-fixed"), "no variant efm-probe-fixed")
+	assert(v.shape == f.shape and v.wreck == f.wreck and v.cockpit == f.cockpit, "shape, wreck or cockpit differs from efm-probe-fixed")
+	assert(same_vec(v.main_gear_pos, f.main_gear_pos) and same_vec(v.nose_gear_pos, f.nose_gear_pos), "gear positions differ")
+	for id in pairs(f.damage) do
+		assert(v.damage[id], "no damage cell " .. id)
+	end
+	for id in pairs(v.damage) do
+		assert(f.damage[id], "extra damage cell " .. id)
+	end
+	assert(#v.suspension == #f.suspension, "post count differs")
+	for i, post in ipairs(v.suspension) do
+		assert(same_vec(post.pos, f.suspension[i].pos), "post " .. i .. " pos differs")
+		assert(post.collision_shell_name == f.suspension[i].collision_shell_name, "post " .. i .. " cell differs")
+	end
+	local t = assert(added("efm-probe-nowave"), "add_aircraft did not get efm-probe-nowave")
+	assert(t.sound_name == NOWAVE_SOUND, "sound_name " .. tostring(t.sound_name))
+	assert(t.engine_data.sound_name == added("efm-probe-fixed").engine_data.sound_name, "engine sound differs from efm-probe-fixed")
+end)
+
+test("every other type keeps the EfmProbeRotor rotor sound", function()
+	for _, t in ipairs(ADDED) do
+		if t.Name ~= "efm-probe-nowave" then
+			assert(t.sound_name == "Aircrafts/Engines/EfmProbeRotor", t.Name .. " sound_name " .. tostring(t.sound_name))
+		end
+	end
+end)
+
+test("the EfmProbeNoWave sdef exists and its wave file does not", function()
+	local s = assert(sdef(NOWAVE_SOUND), "no Sounds/sdef/" .. NOWAVE_SOUND .. ".sdef")
+	assert(type(s.wave) == "string" and s.wave ~= "", "no wave")
+	local found = wave_files(s.wave)
+	assert(#found == 0, "wave " .. s.wave .. " exists: " .. table.concat(found, ", "))
+end)
+
+test("every sound a type names has an sdef", function()
+	for _, t in ipairs(ADDED) do
+		for _, name in ipairs({t.sound_name, t.engine_data.sound_name}) do
+			assert(sdef(name), t.Name .. " names " .. name .. ", which has no sdef")
+		end
+	end
+end)
+
+test("every sdef but EfmProbeNoWave names a wave the mod ships", function()
+	local p = assert(io.popen("find " .. shell_quote(MOD_DIR .. "/Sounds/sdef") .. " -name '*.sdef'"))
+	local n = 0
+	for l in p:lines() do
+		local name = l:match("/Sounds/sdef/(.*)%.sdef$")
+		if name ~= NOWAVE_SOUND then
+			n = n + 1
+			local s = assert(sdef(name), "cannot load " .. l)
+			assert(#wave_files(s.wave) > 0, name .. " names wave " .. tostring(s.wave) .. ", which the mod does not ship")
+		end
+	end
+	p:close()
+	assert(n > 0, "no other sdef")
+end)
