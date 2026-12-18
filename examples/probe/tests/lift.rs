@@ -9,7 +9,7 @@ use dcs_efm::fake::{DcsSnapshot, FakeDcs, SPAWN_DT};
 use dcs_efm::{Host, StartKind};
 use efm_probe::Probe;
 use efm_probe::lift::{
-    CONTACT_FUEL_KG, CONTACT_LOG_FRAMES, LIFT_FUEL_KG, STEP_FUEL_KG, STEP_LOG_FRAMES,
+    CONTACT_FUEL_KG, CONTACT_LOG_FRAMES, LIFT_FUEL_KG, LIFTOFF_ACCEL, STEP_FUEL_KG, STEP_LOG_FRAMES,
 };
 
 static HOST: Host<Probe> = Host::new();
@@ -23,8 +23,8 @@ const REST: f64 = 1.0;
 const FRAMES: usize = 3_000;
 /// Frames flown after the spawn frame for the step profile: 45 s of model time.
 const STEP_FRAMES: usize = 7_500;
-/// Frames flown after the spawn frame for the contact profile: 72 s of model time.
-const CONTACT_FRAMES: usize = 12_000;
+/// Frames flown after the spawn frame for the contact profile: 111 s of model time.
+const CONTACT_FRAMES: usize = 18_500;
 
 /// One flown frame: model time after the start, height above the rest height,
 /// vertical speed (up positive), and the loads read in that frame.
@@ -37,6 +37,24 @@ struct Sample {
 }
 
 fn fly(kind: StartKind, fuel: f64, frames: usize) -> Vec<Sample> {
+    fly_on(kind, fuel, frames, None)
+}
+
+/// A soft ground: the ground pushes up with `SOFT_K * depth^SOFT_EXP` N at a depth
+/// below the height where the probe leaves it, plus `SOFT_DAMPING` N s/m against
+/// the vertical speed while it touches. The law is a fit of DCS's ground push on the
+/// tipped probe of the fifth session's contact spawn, 6.8e5 (1.309 - h_cg)^2.19 N [seen in DCS
+/// 2.9.34.31370: the raw log of the fifth session's contact spawn, frames 700-995 after its
+/// `ed_fm_configure`; that DCS follows this law is [unverified]]; the damping is a test value. It goes soft as it unloads, so a
+/// fast ramp of the push lifts the probe before the climb starts.
+#[derive(Clone, Copy)]
+struct Soft;
+
+const SOFT_K: f64 = 6.8e5;
+const SOFT_EXP: f64 = 2.19;
+const SOFT_DAMPING: f64 = 2.0e4;
+
+fn fly_on(kind: StartKind, fuel: f64, frames: usize, soft: Option<Soft>) -> Vec<Sample> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::env::temp_dir().join(format!("efm-probe-lift-{}", std::process::id()));
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
@@ -48,7 +66,12 @@ fn fly(kind: StartKind, fuel: f64, frames: usize) -> Vec<Sample> {
     snap.surface.0 = TERRAIN;
     snap.surface.1 = TERRAIN;
     let mass = snap.mass.0;
-    let (mut h, mut v) = (0.0f64, 0.0f64);
+    // On the soft ground, h is the height above where the probe leaves the ground,
+    // and the probe starts at its rest depth under its full weight.
+    let (mut h, mut v) = match soft {
+        Some(_) => (-(mass * G / SOFT_K).powf(1.0 / SOFT_EXP), 0.0f64),
+        None => (0.0f64, 0.0f64),
+    };
     let set = |snap: &mut DcsSnapshot, h: f64, v: f64| {
         snap.world[2][1] = TERRAIN + REST + h;
         snap.world[1][1] = v;
@@ -61,10 +84,14 @@ fn fly(kind: StartKind, fuel: f64, frames: usize) -> Vec<Sample> {
     for _ in 0..frames {
         let f = dcs.frame(&snap, SPAWN_DT);
         // Level attitude: DCS body y is up.
-        let a = f.force[1] / mass - G;
+        let ground = match soft {
+            Some(_) if h < 0.0 => SOFT_K * (-h).powf(SOFT_EXP) - SOFT_DAMPING * v,
+            _ => 0.0,
+        };
+        let a = (f.force[1] + ground.max(0.0)) / mass - G;
         v += a * SPAWN_DT;
         h += v * SPAWN_DT;
-        if h <= 0.0 {
+        if soft.is_none() && h <= 0.0 {
             h = 0.0;
             v = v.max(0.0);
         }
@@ -230,11 +257,15 @@ fn a_contact_start_lifts_off_and_touches_down_three_times_at_its_descent_speeds(
             "touchdown speed {speed}, want {want}"
         );
     }
-    // Before each lift-off the push rises from half the weight to the full weight
-    // over 2 s, and no step larger than 0.2 of the weight follows into the climb, so
-    // the probe leaves the ground at the climb speed.
+    // Before each lift-off the push rises from half the weight to 0.95 of it over
+    // 2 s and on to the full weight over 10 s, and from there through the lift-off
+    // no frame's push differs from the one before by more than the lift-off's
+    // largest acceleration, LIFTOFF_ACCEL (0.02 of the weight). The fifth session's contact spawn stepped from 0.9985 to 1.064 of the weight at the
+    // switch from the ramp to the climb [seen in DCS 2.9.34.31370: the raw log of
+    // the fifth session's contact spawn, frame 1000 of the spawn].
     let weight = DcsSnapshot::AT_REST.mass.0 * G;
-    let ramp = (2.0 / SPAWN_DT) as usize;
+    let ramp = (12.0 / SPAWN_DT) as usize;
+    let slow = (10.0 / SPAWN_DT) as usize;
     let after = (0.5 / SPAWN_DT) as usize;
     for &lift in &lifts {
         let ground = lift
@@ -248,16 +279,34 @@ fn a_contact_start_lifts_off_and_touches_down_three_times_at_its_descent_speeds(
             .map(|s| s.force[1] / weight)
             .collect();
         assert!(push[0] < 0.55, "push at the ramp's start {}", push[0]);
-        let step = push
+        let p = push[ramp - slow];
+        assert!(
+            (0.94..0.96).contains(&p),
+            "push at the slow part's start {p}"
+        );
+        let step = push[ramp - slow..]
             .windows(2)
             .map(|w| (w[1] - w[0]).abs())
             .fold(0.0, f64::max);
-        assert!(step < 0.2, "a step of {step} of the weight in the push");
         assert!(
-            run[lift].up_speed < 0.07,
+            step <= LIFTOFF_ACCEL / G + 1e-3,
+            "a step of {step} of the weight in the push"
+        );
+        assert!(
+            run[lift].up_speed < 0.06,
             "lift-off speed {}",
             run[lift].up_speed
         );
+    }
+    // From each lift-off until the probe is 0.15 m up, the up speed stays at most
+    // 0.06 m/s.
+    for &lift in &lifts {
+        let fastest = run[lift..]
+            .iter()
+            .take_while(|s| s.height < 0.15)
+            .map(|s| s.up_speed)
+            .fold(0.0, f64::max);
+        assert!(fastest <= 0.06, "up speed {fastest} below 0.15 m");
     }
     // Each lift-off follows a settle of at least 2.5 s on the ground, counted back
     // from the last frame on the ground before it.
@@ -283,4 +332,32 @@ fn a_contact_start_lifts_off_and_touches_down_three_times_at_its_descent_speeds(
         "loads end at frame {first_zero}"
     );
     assert!(run[..first_zero].iter().all(|s| !zero(s)), "loads before");
+}
+
+#[test]
+fn on_a_ground_that_goes_soft_as_it_unloads_each_lift_off_stays_slow() {
+    // In the fifth session's contact spawn the ramp lifted the probe on the soft ground, a step
+    // in the push followed at the climb, and the probe left the ground at 0.55 m/s
+    // [seen in DCS 2.9.34.31370: the raw log of the fifth session's contact spawn]. Here, from
+    // each start of a lift-off to the frame the probe leaves the ground (h > 0), and
+    // on to 0.15 m above that height, the up speed stays at most 0.06 m/s.
+    let run = fly_on(StartKind::Hot, CONTACT_FUEL_KG, CONTACT_FRAMES, Some(Soft));
+    let mut offs = Vec::new();
+    for (i, w) in run.windows(2).enumerate() {
+        if w[0].height <= 0.0 && w[1].height > 0.0 && w[1].up_speed > 0.0 {
+            offs.push(i + 1);
+        }
+    }
+    assert!(offs.len() >= 3, "contact off at {offs:?}");
+    for &off in &offs {
+        let from = off.saturating_sub((2.0 / SPAWN_DT) as usize);
+        let fastest = run[from..]
+            .iter()
+            .take_while(|s| s.height < 0.15)
+            .map(|s| s.up_speed)
+            .fold(0.0, f64::max);
+        assert!(fastest <= 0.06, "frame {off}: up speed {fastest}");
+    }
+    let top = run.iter().map(|s| s.height).fold(f64::MIN, f64::max);
+    assert!(top > 0.3, "top {top}");
 }

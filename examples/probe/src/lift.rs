@@ -31,11 +31,18 @@
 //! The contact profile works as the step profile, with [`CONTACT_SEGMENTS`] in place
 //! of [`STEP_SEGMENTS`], so a log shows three slow lift-offs and three touchdowns at
 //! fixed descent speeds. Before each climb the push rises from [`GROUND_SHARE`] of
-//! the weight to all of it, meant to let the probe leave the ground at the slow climb
-//! speed, not in a jump; whether it does in DCS is \[unverified\]. In the step
-//! profile the push stepped from half to more than the full weight at the first
-//! climb, and the probe jumped from 1.219 m to 1.544 m at up to 0.73 m/s [seen in
-//! DCS 2.9.33.31054: `fixtures/dcs/hot-steps.log` frames 680-800, ADR 0008]. Each
+//! the weight to [`RAMP_SHARE`] over 2 s and on to all of it over [`SLOW_RAMP_S`].
+//! A 2 s ramp to the full weight lifted the probe at 0.09 m/s before the climb, a
+//! step to 1.064 of the weight at the climb's start followed, and the probe left
+//! the ground at 0.55 m/s [seen in DCS 2.9.34.31370: the raw log of the contact spawn
+//! of the fifth session (`probe-hot-contact`)]; a fit of the ground push there says the ground goes soft as it unloads
+//! \[unverified\]. So each lift-off starts from
+//! the measured height and speed, with no acceleration feedforward: under speed
+//! control alone, at most [`LIFTOFF_ACCEL`], it climbs at [`LIFTOFF_RATE`] until the
+//! probe is [`LIFTOFF_CLEAR_M`] above the rest height, or for at most
+//! [`LIFTOFF_MAX_S`]. A climb at the same speed to 0.5 m follows, so the command has
+//! no step there. Whether the probe then leaves the ground at the lift-off speed in
+//! DCS is \[unverified\]. Each
 //! descent aims [`CONTACT_BELOW_M`] below the rest height, so the probe meets the
 //! ground at its full descent speed, and a settle on the ground follows it. A
 //! ground or ramp segment makes the next move start from the rest height. The rest
@@ -102,10 +109,22 @@ pub const CONTACT_FUEL_KG: f64 = 150.0;
 pub const CONTACT_BELOW_M: f64 = 0.3;
 /// Contact profile: model time after which the loads are zero in any phase, s.
 /// Test value.
-pub const CONTACT_T_END_S: f64 = 72.0;
+pub const CONTACT_T_END_S: f64 = 110.0;
 /// Frames after the spawn's `ed_fm_configure` in which the probe logs every call
-/// while the contact profile is armed: 75 s at a 0.006 s step. Test value.
-pub const CONTACT_LOG_FRAMES: u64 = 12_500;
+/// while the contact profile is armed: 114 s at a 0.006 s step. Test value.
+pub const CONTACT_LOG_FRAMES: u64 = 19_000;
+/// Contact profile: height above the rest height a lift-off climbs to under speed
+/// control alone, m. Test value, chosen to lie past the height at which ground
+/// contact ends \[unverified\].
+pub const LIFTOFF_CLEAR_M: f64 = 0.15;
+/// Contact profile: lift-off climb speed, m/s. Test value.
+pub const LIFTOFF_RATE: f64 = 0.05;
+/// Contact profile: largest vertical acceleration a lift-off commands, m/s2, so
+/// the push stays within 2% of the weight of what holds the probe. Test value.
+pub const LIFTOFF_ACCEL: f64 = 0.2;
+/// Contact profile: longest a lift-off waits to clear [`LIFTOFF_CLEAR_M`] before
+/// the profile goes on, s. Test value, twice the time the climb takes.
+pub const LIFTOFF_MAX_S: f64 = 6.0;
 
 /// One part of the step and contact profiles.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,9 +135,17 @@ pub enum Segment {
     Hold(f64),
     /// Push up with [`GROUND_SHARE`] of the weight and level the probe, s.
     Ground(f64),
-    /// Raise the push from [`GROUND_SHARE`] of the weight to all of it, at a steady
-    /// rate, and level the probe, s.
-    Ramp(f64),
+    /// Change the push from one share of the weight to another, at a steady rate,
+    /// and level the probe: from, to, s.
+    Ramp(f64, f64, f64),
+    /// Lift off: climb at this speed, m/s, under speed control alone, from the
+    /// height and speed the probe has, until it is this height above the rest
+    /// height, m, or for at most this long, s. Then the next segment starts.
+    Liftoff(f64, f64, f64),
+    /// Climb from the last height to this height, m, starting at this speed, m/s,
+    /// and slowing down at [`STEP_ACCEL`]; it follows a [`Segment::Liftoff`] of the
+    /// same speed, so the climb has no acceleration step.
+    Climb(f64, f64),
 }
 
 /// The step profile after [`STEP_T_LIFT_S`]. Test values.
@@ -138,23 +165,38 @@ pub const STEP_SEGMENTS: [Segment; 13] = [
     Segment::Move(0.0, 0.5),
 ];
 
-/// The contact profile after [`STEP_T_LIFT_S`]: three times a ramp of the push to
-/// the full weight, a slow climb to 0.5 m, a hold, a descent at 0.1, 0.25 and then
-/// 0.5 m/s to [`CONTACT_BELOW_M`] below the rest height, and a settle on the ground.
-/// Test values.
-pub const CONTACT_SEGMENTS: [Segment; 15] = [
-    Segment::Ramp(2.0),
-    Segment::Move(0.5, 0.05),
+/// Contact profile: the push's share of the weight at the end of the fast part of
+/// each ramp. Test value.
+pub const RAMP_SHARE: f64 = 0.95;
+/// Contact profile: length of the slow part of each ramp, from [`RAMP_SHARE`] to the
+/// full weight, s. Test value.
+pub const SLOW_RAMP_S: f64 = 10.0;
+
+/// The contact profile after [`STEP_T_LIFT_S`]: three times a ramp of the push from
+/// [`GROUND_SHARE`] to [`RAMP_SHARE`] of the weight over 2 s and on to the full
+/// weight over [`SLOW_RAMP_S`], a lift-off at [`LIFTOFF_RATE`] to
+/// [`LIFTOFF_CLEAR_M`], a climb at the same speed to 0.5 m, a hold, a descent at
+/// 0.1, 0.25 and then 0.5 m/s to [`CONTACT_BELOW_M`] below the rest height, and a
+/// settle on the ground. Test values.
+pub const CONTACT_SEGMENTS: [Segment; 21] = [
+    Segment::Ramp(GROUND_SHARE, RAMP_SHARE, 2.0),
+    Segment::Ramp(RAMP_SHARE, 1.0, SLOW_RAMP_S),
+    Segment::Liftoff(LIFTOFF_CLEAR_M, LIFTOFF_RATE, LIFTOFF_MAX_S),
+    Segment::Climb(0.5, LIFTOFF_RATE),
     Segment::Hold(2.0),
     Segment::Move(-CONTACT_BELOW_M, 0.1),
     Segment::Ground(3.0),
-    Segment::Ramp(2.0),
-    Segment::Move(0.5, 0.05),
+    Segment::Ramp(GROUND_SHARE, RAMP_SHARE, 2.0),
+    Segment::Ramp(RAMP_SHARE, 1.0, SLOW_RAMP_S),
+    Segment::Liftoff(LIFTOFF_CLEAR_M, LIFTOFF_RATE, LIFTOFF_MAX_S),
+    Segment::Climb(0.5, LIFTOFF_RATE),
     Segment::Hold(2.0),
     Segment::Move(-CONTACT_BELOW_M, 0.25),
     Segment::Ground(3.0),
-    Segment::Ramp(2.0),
-    Segment::Move(0.5, 0.05),
+    Segment::Ramp(GROUND_SHARE, RAMP_SHARE, 2.0),
+    Segment::Ramp(RAMP_SHARE, 1.0, SLOW_RAMP_S),
+    Segment::Liftoff(LIFTOFF_CLEAR_M, LIFTOFF_RATE, LIFTOFF_MAX_S),
+    Segment::Climb(0.5, LIFTOFF_RATE),
     Segment::Hold(2.0),
     Segment::Move(-CONTACT_BELOW_M, 0.5),
     Segment::Ground(3.0),
@@ -182,6 +224,10 @@ pub struct Lift {
     profile: Profile,
     t: f64,
     rest: Option<f64>,
+    /// Profile time skipped by lift-offs that cleared early, s.
+    skipped: f64,
+    /// In a lift-off: its clear height above the rest height, m.
+    lifting: Option<f64>,
     landed: bool,
     world: Option<WorldState>,
     surface: Option<Surface>,
@@ -217,6 +263,16 @@ pub enum Command {
         /// In a ramp: the rest height is taken again in each step of it, so the
         /// next move starts from where the probe sits at the ramp's end.
         ramp: bool,
+    },
+    /// Lift off: climb at `rate`, m/s, under speed control alone, until the probe is
+    /// `clear` m above the rest height; `left` s of the segment remain.
+    Liftoff {
+        /// Climb speed, m/s.
+        rate: f64,
+        /// Height above the rest height that ends the segment, m.
+        clear: f64,
+        /// Time left in the segment, s.
+        left: f64,
     },
     /// Track a height above the rest height, m, with its vertical speed, m/s, and
     /// acceleration, m/s2, all up positive. `last` is true in a move that is the
@@ -262,6 +318,24 @@ fn ramp(d: f64, rate: f64, s: f64) -> (f64, [f64; 3]) {
     (total, at)
 }
 
+/// A climb of `d` m (at least `rate^2 / (2 STEP_ACCEL)`) that starts at `rate` m/s
+/// and slows down at [`STEP_ACCEL`]: its duration, and its distance, speed and
+/// acceleration `s` seconds after it starts.
+fn climb(d: f64, rate: f64, s: f64) -> (f64, [f64; 3]) {
+    let brake = rate / STEP_ACCEL;
+    let cruise = ((d - 0.5 * rate * brake) / rate).max(0.0);
+    let total = cruise + brake;
+    let at = if s < cruise {
+        [rate * s, rate, 0.0]
+    } else if s < total {
+        let u = total - s;
+        [d - 0.5 * STEP_ACCEL * u * u, STEP_ACCEL * u, -STEP_ACCEL]
+    } else {
+        [d, 0.0, 0.0]
+    };
+    (total, at)
+}
+
 /// The step profile's command at time `tau` after [`STEP_T_LIFT_S`]. After the last
 /// segment it holds the rest height.
 pub fn step_reference(tau: f64) -> Command {
@@ -274,8 +348,8 @@ pub fn contact_reference(tau: f64) -> Command {
 }
 
 /// The command of `segments` at time `tau` after they start. A ground or ramp
-/// segment sets the next move's start to the rest height. After the last segment it holds the
-/// last height.
+/// segment sets the next move's start to the rest height, and a lift-off sets it to
+/// its clear height. After the last segment it holds the last height.
 pub fn segment_reference(segments: &[Segment], tau: f64) -> Command {
     let mut start = 0.0;
     let mut from = 0.0;
@@ -314,7 +388,7 @@ pub fn segment_reference(segments: &[Segment], tau: f64) -> Command {
                     },
                 )
             }
-            Segment::Ramp(len) => {
+            Segment::Ramp(a, b, len) => {
                 from = 0.0;
                 let k = if len > 0.0 {
                     (s / len).clamp(0.0, 1.0)
@@ -324,10 +398,32 @@ pub fn segment_reference(segments: &[Segment], tau: f64) -> Command {
                 (
                     len,
                     Command::Ground {
-                        share: GROUND_SHARE + (1.0 - GROUND_SHARE) * k,
+                        share: a + (b - a) * k,
                         ramp: true,
                     },
                 )
+            }
+            Segment::Liftoff(clear, rate, len) => {
+                from = clear;
+                (
+                    len,
+                    Command::Liftoff {
+                        rate,
+                        clear,
+                        left: len - s,
+                    },
+                )
+            }
+            Segment::Climb(to, rate) => {
+                let (len, [p, v, a]) = climb(to - from, rate, s);
+                let cmd = Command::Track {
+                    height: from + p,
+                    up_speed: v,
+                    accel: a,
+                    last: i == last,
+                };
+                from = to;
+                (len, cmd)
             }
         };
         if s < len {
@@ -353,7 +449,7 @@ pub fn contact_profile_s() -> f64 {
     segments_s(&CONTACT_SEGMENTS)
 }
 
-/// The length of `segments`, s.
+/// The length of `segments`, s, with each lift-off at its longest.
 fn segments_s(segments: &[Segment]) -> f64 {
     let mut from = 0.0;
     segments.iter().fold(0.0, |sum, seg| {
@@ -364,8 +460,17 @@ fn segments_s(segments: &[Segment]) -> f64 {
                 len
             }
             Segment::Hold(len) => len,
-            Segment::Ground(len) | Segment::Ramp(len) => {
+            Segment::Ground(len) | Segment::Ramp(_, _, len) => {
                 from = 0.0;
+                len
+            }
+            Segment::Liftoff(clear, _, len) => {
+                from = clear;
+                len
+            }
+            Segment::Climb(to, rate) => {
+                let len = climb(to - from, rate, 0.0).0;
+                from = to;
                 len
             }
         }
@@ -431,6 +536,8 @@ impl Lift {
         profile: Profile::Neutral,
         t: 0.0,
         rest: None,
+        skipped: 0.0,
+        lifting: None,
         landed: false,
         world: None,
         surface: None,
@@ -458,6 +565,8 @@ impl Lift {
         };
         self.t = 0.0;
         self.rest = None;
+        self.skipped = 0.0;
+        self.lifting = None;
         self.landed = false;
     }
 
@@ -589,8 +698,33 @@ impl Lift {
         if self.t < STEP_T_LIFT_S {
             return ground(GROUND_SHARE);
         }
-        let rest = *self.rest.get_or_insert(height);
-        match reference(self.t - STEP_T_LIFT_S) {
+        let mut rest = *self.rest.get_or_insert(height);
+        let tau = self.t - STEP_T_LIFT_S + self.skipped;
+        let mut cmd = reference(tau);
+        if let Command::Liftoff { clear, left, .. } = cmd
+            && height - rest >= clear
+        {
+            // Cleared: the next segment starts now. The small margin puts its start
+            // inside it, not at the end of the lift-off.
+            self.skipped += left + 1e-9;
+            cmd = reference(tau + left + 1e-9);
+        }
+        if let Command::Liftoff { clear, .. } = cmd {
+            self.lifting = Some(clear);
+        } else if let Some(clear) = self.lifting.take() {
+            // The lift-off ended, cleared or timed out: the next segment starts at
+            // the clear height, so move the rest height to put that at the measured
+            // height, and the command does not jump.
+            rest = height - clear;
+            self.rest = Some(rest);
+        }
+        match cmd {
+            Command::Liftoff { rate, .. } => {
+                let a_up = clamp(KD_HEIGHT * (rate - up), LIFTOFF_ACCEL);
+                let a_n = clamp(-KD_HORIZONTAL * w.velocity_ned.x, MAX_ACCEL);
+                let a_e = clamp(-KD_HORIZONTAL * w.velocity_ned.y, MAX_ACCEL);
+                control(w, m, Vec3::new(a_n, a_e, -(G + a_up)))
+            }
             Command::Ground { share, ramp } => {
                 if ramp {
                     self.rest = Some(height);
@@ -746,6 +880,7 @@ mod tests {
                 height, up_speed, ..
             } => Some((height, up_speed)),
             Command::Ground { .. } => None,
+            Command::Liftoff { .. } => panic!("no lift-off in the step profile"),
         };
         assert_eq!(track(0.0), Some((0.0, 0.0)));
         let mut heights = Vec::new();
@@ -798,6 +933,10 @@ mod tests {
                     let d = descents.last_mut().unwrap();
                     *d = d.max(-up_speed);
                 }
+                Command::Liftoff { rate, clear, .. } => {
+                    assert_eq!((rate, clear), (LIFTOFF_RATE, LIFTOFF_CLEAR_M));
+                    climb = climb.max(rate);
+                }
                 Command::Ground { .. } if *descents.last().unwrap() > 0.0 => descents.push(0.0),
                 Command::Ground { .. } => {}
             }
@@ -811,45 +950,118 @@ mod tests {
         assert!((climb - 0.05).abs() < 1e-9, "{climb}");
     }
 
-    #[test]
-    fn a_ramp_takes_the_rest_height_again() {
+    fn contact() -> Lift {
         let mut l = Lift::NEUTRAL;
         l.set_fuel(CONTACT_FUEL_KG);
         l.start(StartKind::Hot);
         l.set_surface(&Surface::default());
         l.set_mass(&MASS);
         l.set_world(&WorldState::ZERO);
+        l
+    }
+
+    /// A world state `h` m up, climbing at `up` m/s.
+    fn at(h: f64, up: f64) -> WorldState {
+        WorldState {
+            position_ned: Vec3::new(0.0, 0.0, -h),
+            velocity_ned: Vec3::new(0.0, 0.0, -up),
+            ..WorldState::ZERO
+        }
+    }
+
+    /// The commanded vertical acceleration of loads on a level probe, m/s2.
+    fn a_up(f: Loads) -> f64 {
+        -f.force.z / MASS.mass - G
+    }
+
+    #[test]
+    fn each_ramp_ends_slowly_at_the_full_weight() {
+        let share = |tau: f64| match contact_reference(tau) {
+            Command::Ground { share, ramp: true } => Some(share),
+            _ => None,
+        };
+        assert_eq!(share(0.0), Some(GROUND_SHARE));
+        assert!((share(2.0).unwrap() - RAMP_SHARE).abs() < 1e-9);
+        // The slow part: 0.95 to 1.0 over 10 s, 0.005 of the weight per second.
+        let rate = (share(2.0 + SLOW_RAMP_S / 2.0).unwrap() - RAMP_SHARE) / (SLOW_RAMP_S / 2.0);
+        assert!((rate - 0.005).abs() < 1e-9, "{rate}");
+        const { assert!(SLOW_RAMP_S >= 10.0) };
+        assert!((share(2.0 + SLOW_RAMP_S - 1e-6).unwrap() - 1.0).abs() < 1e-6);
+        assert!(matches!(
+            contact_reference(2.0 + SLOW_RAMP_S),
+            Command::Liftoff { .. }
+        ));
+    }
+
+    #[test]
+    fn a_lift_off_climbs_from_the_measured_state_with_no_step() {
+        let mut l = contact();
         // The first step after STEP_T_LIFT_S takes the rest height at 0 m.
         l.step(STEP_T_LIFT_S);
-        // The probe rises 0.1 m during the ramp.
-        let raised = WorldState {
-            position_ned: Vec3::new(0.0, 0.0, -0.1),
-            ..WorldState::ZERO
-        };
-        l.set_world(&raised);
+        // The probe rises 0.1 m during the ramp and leaves it at 0.09 m/s, as in the fifth session.
+        l.set_world(&at(0.1, 0.09));
         let dt = 0.006;
+        let mut last = 0.0;
         while matches!(
             contact_reference(l.t + dt - STEP_T_LIFT_S),
             Command::Ground { ramp: true, .. }
         ) {
+            last = a_up(l.step(dt));
+        }
+        // The last ramp step is one step short of the full weight.
+        assert!(last.abs() < 1e-3, "the ramp ends at the weight: {last}");
+        // The first lift-off step slows the probe toward 0.05 m/s: no feedforward,
+        // no height error for the 0.1 m it rose, and at most LIFTOFF_ACCEL.
+        let a = a_up(l.step(dt));
+        assert!((a - KD_HEIGHT * (LIFTOFF_RATE - 0.09)).abs() < 1e-9, "{a}");
+        l.set_world(&at(0.1, 0.0));
+        assert!((a_up(l.step(dt)) - LIFTOFF_ACCEL).abs() < 1e-9);
+        l.set_world(&at(0.1, -1.0));
+        assert!((a_up(l.step(dt)) - LIFTOFF_ACCEL).abs() < 1e-9);
+        // The rest height was taken again at the ramp's end, 0.1 m: at 0.24 m the
+        // lift-off goes on, ...
+        l.set_world(&at(0.24, LIFTOFF_RATE));
+        assert!(a_up(l.step(dt)).abs() < 1e-9);
+        // ... and at 0.25 m, LIFTOFF_CLEAR_M above it, the climb starts at the
+        // lift-off speed and height, so the command does not jump.
+        l.set_world(&at(0.1 + LIFTOFF_CLEAR_M, LIFTOFF_RATE));
+        let a = a_up(l.step(dt));
+        assert!(a.abs() < 1e-3, "{a}");
+        assert!(l.skipped > 0.0);
+    }
+
+    #[test]
+    fn a_lift_off_that_does_not_clear_ends_after_its_longest_time() {
+        let mut l = contact();
+        l.step(STEP_T_LIFT_S);
+        let dt = 0.006;
+        while l.t - STEP_T_LIFT_S < 2.0 + SLOW_RAMP_S + LIFTOFF_MAX_S + dt {
             l.step(dt);
         }
-        // The first climb step: apart from the reference's own acceleration, the
-        // command holds no correction for the 0.1 m the probe rose, which would be
-        // KP_HEIGHT * 0.1 if the rest height stayed at 0 m.
-        let Command::Track {
-            height,
-            up_speed,
-            accel,
-            ..
-        } = contact_reference(l.t + dt - STEP_T_LIFT_S)
-        else {
-            panic!("no climb after the ramp");
-        };
-        let f = l.step(dt).force;
-        let a_up = -f.z / MASS.mass - G;
-        let want = accel + KP_HEIGHT * height + KD_HEIGHT * up_speed;
-        assert!((a_up - want).abs() < 1e-9, "{a_up} {want}");
+        assert_eq!(l.skipped, 0.0);
+        assert!(matches!(
+            contact_reference(l.t - STEP_T_LIFT_S),
+            Command::Track { .. }
+        ));
+        // The probe never left the rest height. The lift-off's last step pushed at
+        // LIFTOFF_ACCEL; the climb that follows starts from the measured height, so
+        // its push does not step past that.
+        let mut l = contact();
+        l.step(STEP_T_LIFT_S);
+        let mut before = 0.0;
+        while matches!(
+            contact_reference(l.t + dt - STEP_T_LIFT_S),
+            Command::Ground { .. } | Command::Liftoff { .. }
+        ) {
+            before = a_up(l.step(dt));
+        }
+        assert!((before - LIFTOFF_ACCEL).abs() < 1e-9, "{before}");
+        let after = a_up(l.step(dt));
+        assert!(after <= LIFTOFF_ACCEL + 1e-9, "{after}");
+        assert!(
+            (after - before).abs() <= LIFTOFF_ACCEL,
+            "{before} -> {after}"
+        );
     }
 
     #[test]
