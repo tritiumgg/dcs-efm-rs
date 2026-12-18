@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::null_mut;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use dcs_efm::abi::{
     AtmoCloudsAndPrecipitation, EdDrawArgument, EdFmSimulationEvent, EdFmSuspensionInfo,
@@ -20,6 +19,9 @@ use dcs_efm::{CallRecord, DcsConfig, Efm, Export, Host, StartKind};
 use efm_probe::Probe;
 use efm_probe::format::{Schemas, Stamp};
 
+mod common;
+use common::read_log;
+
 static HOST: Host<Probe> = Host::new();
 
 const SPAWNS: [StartKind; 3] = [StartKind::Cold, StartKind::Hot, StartKind::HotInAir];
@@ -28,25 +30,6 @@ const ENV: &str = "REPLAY_LOG";
 const TEST: &str = "a_replayed_log_logs_the_same_calls";
 /// Where the child's probe writes, under its `%USERPROFILE%`.
 const CHILD_LOGS: &str = "Saved Games/DCS/Logs";
-
-/// Waits for the probe's log in `logs` to end with the `K` line written after the
-/// `releases`th `ed_fm_release`.
-fn read_log(logs: &Path, releases: usize) -> String {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let done = format!("ed_fm_release={releases}");
-    loop {
-        let text = std::fs::read_dir(logs)
-            .ok()
-            .and_then(|mut d| d.next())
-            .and_then(|e| std::fs::read_to_string(e.ok()?.path()).ok())
-            .unwrap_or_default();
-        let last = text.lines().last().unwrap_or("");
-        if (last.starts_with("K,") && last.contains(&done)) || Instant::now() > deadline {
-            return text;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
 
 /// The logged calls without `seq` and `t_ns`, one line each, with each value's name.
 fn calls(log: &str) -> Vec<String> {

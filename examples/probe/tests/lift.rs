@@ -110,6 +110,40 @@ fn fly_on(kind: StartKind, fuel: f64, frames: usize, soft: Option<Soft>) -> Vec<
     out
 }
 
+/// The `before` frames up to frame `ground`, the last on the ground before a
+/// lift-off, and the `after` frames from it. Panics with a message, not an overflow,
+/// if the run has fewer frames on either side, as when a ramp is too fast and the
+/// lift-off comes early.
+fn ramp_frames(run: &[Sample], ground: usize, before: usize, after: usize) -> &[Sample] {
+    assert!(
+        ground >= before,
+        "lift-off ground frame {ground} has fewer than the {before} frames of the ramp before it"
+    );
+    assert!(
+        ground + after <= run.len(),
+        "lift-off ground frame {ground} has fewer than {after} frames after it in a run of {}",
+        run.len()
+    );
+    &run[ground - before..ground + after]
+}
+
+#[test]
+#[should_panic(expected = "fewer than the 2000 frames of the ramp before it")]
+fn a_lift_off_before_the_ramp_could_end_fails_an_assert() {
+    // A 2 s ramp from the profile's start at 4 s puts the ground frame near 1000,
+    // before the 2000 frames a 12 s ramp needs.
+    let run: Vec<Sample> = (0..3000)
+        .map(|i| Sample {
+            t: i as f64 * SPAWN_DT,
+            height: 0.0,
+            up_speed: 0.0,
+            force: [0.0; 6],
+            moment: [0.0; 3],
+        })
+        .collect();
+    ramp_frames(&run, 1000, (12.0 / SPAWN_DT) as usize, 83);
+}
+
 fn zero(s: &Sample) -> bool {
     s.force.iter().chain(&s.moment).all(|&x| x == 0.0)
 }
@@ -274,7 +308,7 @@ fn a_contact_start_lifts_off_and_touches_down_three_times_at_its_descent_speeds(
                 .rev()
                 .take_while(|s| s.height > 0.0)
                 .count();
-        let push: Vec<f64> = run[ground - ramp..ground + after]
+        let push: Vec<f64> = ramp_frames(&run, ground, ramp, after)
             .iter()
             .map(|s| s.force[1] / weight)
             .collect();
@@ -341,6 +375,10 @@ fn on_a_ground_that_goes_soft_as_it_unloads_each_lift_off_stays_slow() {
     // [seen in DCS 2.9.34.31370: the raw log of the fifth session's contact spawn]. Here, from
     // each start of a lift-off to the frame the probe leaves the ground (h > 0), and
     // on to 0.15 m above that height, the up speed stays at most 0.06 m/s.
+    // On this ground either the slow end of each ramp or the step-free lift-off
+    // alone keeps the lift-off slow, so the test fails only with both gone, as in
+    // the fifth session. The contact test above and the unit tests in
+    // `src/lift.rs` catch each one alone.
     let run = fly_on(StartKind::Hot, CONTACT_FUEL_KG, CONTACT_FRAMES, Some(Soft));
     let mut offs = Vec::new();
     for (i, w) in run.windows(2).enumerate() {

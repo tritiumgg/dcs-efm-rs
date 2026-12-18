@@ -4,13 +4,14 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ffi::CString;
-use std::time::{Duration, Instant};
 
 use dcs_efm::abi::EdDrawArgument;
 use dcs_efm::fake::{DcsSnapshot, FakeDcs};
 use dcs_efm::replay::{self, Call, Line, Value};
 use dcs_efm::{Export, Host, StartKind};
 use efm_probe::Probe;
+
+mod common;
 
 struct Counting;
 
@@ -97,19 +98,7 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     COUNTING.with(|c| c.set(false));
     assert_eq!(COUNT.with(Cell::get), 0, "allocations after configure");
 
-    let logs = root.join("Saved Games/DCS/Logs");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let text = loop {
-        let text = std::fs::read_dir(&logs)
-            .ok()
-            .and_then(|mut d| d.next())
-            .and_then(|e| std::fs::read_to_string(e.ok()?.path()).ok())
-            .unwrap_or_default();
-        if text.contains("\nK,") || Instant::now() > deadline {
-            break text;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let text = common::read_log(&root.join("Saved Games/DCS/Logs"), 1);
     std::fs::remove_dir_all(&root).unwrap();
 
     let lines: Vec<&str> = text.lines().collect();

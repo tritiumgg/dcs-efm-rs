@@ -4,7 +4,6 @@
 use std::ffi::CString;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use dcs_efm::fake::{
     DCS_COCKPIT_DRAW_ARG, DCS_DRAW_ARGS, DCS_FIRST_DRAW_ARGS, DCS_SPAWN_VARYING_DRAW_ARGS,
@@ -14,6 +13,8 @@ use dcs_efm::replay::{self, Line};
 use dcs_efm::{Export, Host, StartKind};
 use efm_probe::Probe;
 use efm_probe::draw::{DRAW_FUEL_KG, MARKER};
+
+mod common;
 
 static HOST: Host<Probe> = Host::new();
 static LOCK: Mutex<()> = Mutex::new(());
@@ -42,25 +43,6 @@ fn install(root: &Path) -> CString {
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
     std::fs::create_dir_all(&install).unwrap();
     CString::new(install.to_str().unwrap()).unwrap()
-}
-
-/// The probe's log under `root`, once the writer has written `releases` releases.
-fn log(root: &Path, releases: u32) -> String {
-    let logs = root.join("Saved Games/DCS/Logs");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let text = std::fs::read_dir(&logs)
-            .ok()
-            .and_then(|mut d| d.next())
-            .and_then(|e| std::fs::read_to_string(e.ok()?.path()).ok())
-            .unwrap_or_default();
-        let last = text.lines().last().unwrap_or("");
-        let done = format!("ed_fm_release={releases}");
-        if (last.starts_with("K,") && last.contains(&done)) || Instant::now() > deadline {
-            return text;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 #[test]
@@ -102,7 +84,7 @@ fn draw_args_are_logged_and_marked() {
     }
     dcs.release();
 
-    let text = log(&root, 2);
+    let text = common::read_log(&root.join("Saved Games/DCS/Logs"), 2);
     std::fs::remove_dir_all(&root).unwrap();
     assert!(!text.contains("\nX,"), "lines were dropped");
     let mut spawn = None::<usize>;

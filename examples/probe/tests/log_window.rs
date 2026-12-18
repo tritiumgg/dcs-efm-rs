@@ -2,13 +2,15 @@
 //! mode's step profile, and for the usual window otherwise.
 
 use std::ffi::CString;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dcs_efm::fake::{DcsSnapshot, FakeDcs, SPAWN_DT};
 use dcs_efm::replay::{self, Line};
 use dcs_efm::{Export, Host, StartKind};
 use efm_probe::Probe;
 use efm_probe::lift::{LIFT_FUEL_KG, STEP_FUEL_KG};
+
+mod common;
 
 static HOST: Host<Probe> = Host::new();
 
@@ -39,22 +41,7 @@ fn the_step_profile_widens_the_logged_window() {
         dcs.release();
     }
 
-    let logs = root.join("Saved Games/DCS/Logs");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let text = loop {
-        let text = std::fs::read_dir(&logs)
-            .ok()
-            .and_then(|mut d| d.next())
-            .and_then(|e| std::fs::read_to_string(e.ok()?.path()).ok())
-            .unwrap_or_default();
-        // The writer ends each batch after a release with a K line.
-        let last = text.lines().last().unwrap_or("");
-        if (last.starts_with("K,") && last.contains("ed_fm_release=2")) || Instant::now() > deadline
-        {
-            break text;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let text = common::read_log(&root.join("Saved Games/DCS/Logs"), 2);
     std::fs::remove_dir_all(&root).unwrap();
     assert!(!text.contains("\nX,"), "lines were dropped");
 
