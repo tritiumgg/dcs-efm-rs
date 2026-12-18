@@ -1,0 +1,4 @@
+-- The main panel of efm-probe-noshape: it sets no shape_name, so the type has no
+-- cockpit shape. The cockpit shape is named by shape_name in mainpanel_init.lua
+-- (read from ED's files); no stock type names none (read from ED's files).
+-- Whether DCS spawns a type with no cockpit shape is [unverified].

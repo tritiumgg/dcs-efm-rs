@@ -117,7 +117,11 @@ end
 -- is efm-probe with cell 60 (PWD) added to its damage table, and with a position
 -- (pos, at main_gear_pos or nose_gear_pos) and its wheel cell
 -- (collision_shell_name) on each post, as ED's SA342 posts do (read from ED's
--- files); whether this clears the dcs.log errors is [unverified]. Shape and
+-- files); whether this clears the dcs.log errors is [unverified].
+-- efm-probe-noshape is efm-probe-fixed with the cockpit scripts folder
+-- Cockpit/ScriptsNoShape, whose mainpanel_init.lua names no cockpit shape;
+-- entry.lua passes a variant's cockpit field to make_flyable. Whether DCS spawns
+-- it is [unverified]. Shape and
 -- wreck names are stock names in DCS's base install, Bazar/World/Shapes (read from
 -- ED's files), not test values.
 PROBE_VARIANTS =
@@ -176,6 +180,23 @@ PROBE_VARIANTS =
 		display_name  = "EFM Probe Fixed",
 		shape         = "MI-24W",
 		wreck         = "mi-24w-oblomok",
+		damage        = probe_damage(MI24W_FIXED_CELLS, "mi-24v-tail"),
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
+		-- pos repeats the gear positions above; the left wheel mirrors main_gear_pos.
+		suspension    =
+		{
+			probe_wheel(0, 1, 83, {collision_shell_name = "FRONT_WHEEL", pos = {3.0, -1.0, 0.0}}), -- pos: test value, m
+			probe_wheel(5, 6, 84, {collision_shell_name = "LEFT_WHEEL", pos = {-1.0, -1.0, -1.0}}), -- pos: test value, m
+			probe_wheel(3, 4, 85, {collision_shell_name = "RIGHT_WHEEL", pos = {-1.0, -1.0, 1.0}}), -- pos: test value, m
+		},
+	},
+	{
+		name          = "efm-probe-noshape",
+		display_name  = "EFM Probe No Shape",
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		cockpit       = "/Cockpit/ScriptsNoShape/",
 		damage        = probe_damage(MI24W_FIXED_CELLS, "mi-24v-tail"),
 		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
 		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)

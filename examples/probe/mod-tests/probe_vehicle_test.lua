@@ -72,3 +72,75 @@ test("efm-probe keeps its damage table without cell 60", function()
 		assert(post.pos == nil and post.collision_shell_name == nil, "efm-probe's posts changed")
 	end
 end)
+
+-- Loads entry.lua with stubs of the DCS globals it calls and returns the cockpit
+-- folder it passes make_flyable for each type name. The stubs get copies of the
+-- variants, so entry.lua's writes to fm do not reach PROBE_VARIANTS.
+local function flyable_cockpits()
+	local copies = {}
+	for i, v in ipairs(PROBE_VARIANTS) do
+		copies[i] = {name = v.name, cockpit = v.cockpit, fm = {}}
+	end
+	local cockpits = {}
+	local env = {
+		_ = function(s) return s end,
+		current_mod_path = "MOD",
+		declare_plugin = function() end,
+		mount_vfs_sound_path = function() end,
+		plugin_done = function() end,
+		ipairs = ipairs,
+		make_flyable = function(name, cockpit) cockpits[name] = cockpit end,
+	}
+	env.dofile = function() env.PROBE_VARIANTS = copies end
+	local chunk = assert(loadfile(MOD_DIR .. "/entry.lua"))
+	setfenv(chunk, env)
+	chunk()
+	return cockpits
+end
+
+-- Runs a cockpit folder's mainpanel_init.lua and returns the globals it sets.
+local function mainpanel_globals(folder)
+	local chunk = assert(loadfile(MOD_DIR .. folder .. "mainpanel_init.lua"))
+	local env = {}
+	setfenv(chunk, env)
+	chunk()
+	return env
+end
+
+test("efm-probe-noshape is efm-probe-fixed with its own cockpit folder", function()
+	local v = assert(variant("efm-probe-noshape"), "no variant efm-probe-noshape")
+	local f = assert(variant("efm-probe-fixed"), "no variant efm-probe-fixed")
+	assert(v.cockpit == "/Cockpit/ScriptsNoShape/", "cockpit " .. tostring(v.cockpit))
+	assert(v.shape == f.shape and v.wreck == f.wreck, "shape or wreck differs from efm-probe-fixed")
+	assert(same_vec(v.main_gear_pos, f.main_gear_pos) and same_vec(v.nose_gear_pos, f.nose_gear_pos), "gear positions differ")
+	for id in pairs(f.damage) do
+		assert(v.damage[id], "no damage cell " .. id)
+	end
+	for id in pairs(v.damage) do
+		assert(f.damage[id], "extra damage cell " .. id)
+	end
+	assert(#v.suspension == #f.suspension, "post count differs")
+	for i, post in ipairs(v.suspension) do
+		assert(same_vec(post.pos, f.suspension[i].pos), "post " .. i .. " pos differs")
+		assert(post.collision_shell_name == f.suspension[i].collision_shell_name, "post " .. i .. " cell differs")
+	end
+end)
+
+test("efm-probe-noshape's cockpit folder exists and names no shape", function()
+	local env = mainpanel_globals("/Cockpit/ScriptsNoShape/")
+	assert(env.shape_name == nil, "shape_name " .. tostring(env.shape_name))
+	assert(io.open(MOD_DIR .. "/Cockpit/ScriptsNoShape/device_init.lua"), "no device_init.lua")
+end)
+
+test("the shared cockpit folder still names a shape", function()
+	assert(mainpanel_globals("/Cockpit/Scripts/").shape_name, "Cockpit/Scripts names no shape")
+end)
+
+test("entry.lua flies efm-probe-noshape with its folder and every other type with Cockpit/Scripts", function()
+	local cockpits = flyable_cockpits()
+	for _, v in ipairs(PROBE_VARIANTS) do
+		local want = v.name == "efm-probe-noshape" and "MOD/Cockpit/ScriptsNoShape/" or "MOD/Cockpit/Scripts/"
+		assert(cockpits[v.name] == want, v.name .. " flies cockpit " .. tostring(cockpits[v.name]))
+	end
+	assert(cockpits["efm-probe-noshape"], "entry.lua does not fly efm-probe-noshape")
+end)
