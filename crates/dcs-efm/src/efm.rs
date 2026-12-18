@@ -67,6 +67,16 @@ pub trait Efm: Sized + Send + 'static {
 
     /// `ed_fm_change_mass`: the next mass change, or `None` when there is none.
     /// The binding calls it once per DCS call, while it returns `Some`.
+    ///
+    /// For the probe, a test vehicle whose shape DCS reports as a "Corrupt damage
+    /// model", DCS 2.9.34 reported the same mass in every
+    /// `ed_fm_set_current_mass_state` up to the frame before the burst that destroyed
+    /// it, after two bursts of 30 `ed_fm_on_damage` calls that took cells 3, 4 and 63
+    /// to 0, while the probe pushed no change \[seen in DCS\]
+    /// (`fixtures/dcs/damage.log`, a probe tipped about 0.7 rad in bank). No mass
+    /// report follows the last burst, where its droppable tail cell reached 0, so
+    /// whether DCS removes mass when a part detaches, and so whether a DLL that
+    /// pushes a negative change here removes it twice, is \[unverified\].
     fn next_mass_change(&mut self) -> Option<MassChange> {
         None
     }

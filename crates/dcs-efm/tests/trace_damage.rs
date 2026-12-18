@@ -132,3 +132,44 @@ fn dcs_sends_damage_as_element_and_factor_in_three_frames() {
     );
     assert_eq!(all[last + 1].frame, 52305);
 }
+
+#[test]
+fn dcs_removes_no_mass_through_the_damage_and_the_tail_falls_only_at_the_end() {
+    let all = calls("damage.log");
+    let d = damage(&all);
+
+    // The probe pushes no mass change: every `ed_fm_change_mass` returns false.
+    assert!(
+        all.iter()
+            .filter(|c| c.export == Export::ChangeMass)
+            .all(|c| c.out("ret").and_then(Value::bool_byte) == Some(0))
+    );
+
+    // DCS reports the same mass in every `ed_fm_set_current_mass_state` of the cut,
+    // before and after the first two bursts; the last report is in the frame before
+    // the third.
+    let mass: Vec<(u64, f64)> = all
+        .iter()
+        .filter(|c| c.export == Export::SetCurrentMassState)
+        .map(|c| (c.frame, c.arg("mass").and_then(Value::f64).unwrap()))
+        .collect();
+    assert!(mass.iter().all(|&(_, m)| m == 1000.0), "{mass:?}");
+    assert_eq!(mass.last().map(|m| m.0), Some(52304));
+
+    // The tail cell (55), the probe's only droppable cell, reached 0 only in the
+    // last burst, and no mass report follows that burst: the spawn ended in the
+    // same frame. So the trace cannot show whether a detach removes mass.
+    let tail: Vec<(u64, f64)> = d.iter().filter(|x| x.1 == 55).map(|x| (x.0, x.2)).collect();
+    assert_eq!(tail.first(), Some(&(51572, 1.0)));
+    assert!(tail.iter().filter(|x| x.1 == 0.0).all(|x| x.0 == 52305));
+    assert!(tail.contains(&(52305, 0.0)));
+    let last_damage = all
+        .iter()
+        .rposition(|c| c.export == Export::OnDamage)
+        .unwrap();
+    assert!(
+        all[last_damage..]
+            .iter()
+            .all(|c| c.export != Export::SetCurrentMassState)
+    );
+}
