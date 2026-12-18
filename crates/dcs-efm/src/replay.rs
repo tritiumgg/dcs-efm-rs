@@ -17,7 +17,7 @@
 //!
 //! A `D` line lists the entries of a draw-argument array that differ on entry from
 //! what the probe left there after its previous call to that export; the first call
-//! lists every nonzero entry. It is parsed into [`Line::DrawArgs`], and
+//! lists every entry that is not `+0.0`. It is parsed into [`Line::DrawArgs`], and
 //! [`replay`] skips it.
 //!
 //! An `E` line names a schema: an export without its `ed_fm_` prefix and its input
@@ -245,8 +245,8 @@ pub enum Line {
         skipped: u64,
     },
     /// `D`: draw-argument entries that differ on entry from what the probe left there
-    /// after its previous call to that export; the first call lists every nonzero
-    /// entry.
+    /// after its previous call to that export; the first call lists every entry
+    /// that is not `+0.0`.
     DrawArgs {
         /// Nanoseconds since the first call.
         t_ns: u64,
