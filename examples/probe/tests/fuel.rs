@@ -69,8 +69,15 @@ fn half_report_fuel_adds_half_of_each_refuel() {
     let install_c = CString::new(install.to_str().unwrap()).unwrap();
     let snap = DcsSnapshot::AT_REST;
 
-    // (mission fuel, reported fuel after two refuels)
-    for (fuel, after) in [(REFUEL_HALF_FUEL_KG, 62.0), (MISSION_FUEL, 54.0)] {
+    // (mission fuel, reported fuel after two refuels): the marker and its tolerance
+    // edge arm the half-report mode; past the edge and elsewhere, every kg counts.
+    for (fuel, after) in [
+        (REFUEL_HALF_FUEL_KG, 62.0),
+        (REFUEL_HALF_FUEL_KG + 0.5, 62.5),
+        (REFUEL_HALF_FUEL_KG - 0.5, 61.5),
+        (REFUEL_HALF_FUEL_KG + 0.6, 64.6),
+        (MISSION_FUEL, 54.0),
+    ] {
         let mut dcs = FakeDcs::new(&HOST);
         dcs.spawn(&install_c, StartKind::Cold, &snap, fuel);
         dcs.frame(&snap, SPAWN_DT);
@@ -80,7 +87,11 @@ fn half_report_fuel_adds_half_of_each_refuel() {
             h.ed_fm_refueling_add_fuel(STEP);
             dcs.frame(&snap, SPAWN_DT);
         }
-        assert_eq!(h.ed_fm_get_internal_fuel(), after, "mission fuel {fuel}");
+        let got = h.ed_fm_get_internal_fuel();
+        assert!(
+            (got - after).abs() < 1e-9,
+            "mission fuel {fuel}: {got}, not {after}"
+        );
         dcs.release();
     }
     let _ = std::fs::remove_dir_all(&root);

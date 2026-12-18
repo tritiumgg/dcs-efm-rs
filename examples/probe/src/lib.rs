@@ -335,8 +335,8 @@ impl Efm for Probe {
         self.lift.set_fuel(kg);
     }
 
-    /// The mission's fuel plus every amount refueled since, or 0 before DCS sends
-    /// the mission's fuel.
+    /// The mission's fuel plus every amount refueled since (half of each in the
+    /// half-report mode), or 0 before DCS sends the mission's fuel.
     fn internal_fuel(&self) -> f64 {
         if self.fuel.is_nan() { 0.0 } else { self.fuel }
     }
