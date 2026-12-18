@@ -8,7 +8,9 @@ use dcs_efm::axes::G;
 use dcs_efm::fake::{DcsSnapshot, FakeDcs, SPAWN_DT};
 use dcs_efm::{Host, StartKind};
 use efm_probe::Probe;
-use efm_probe::lift::{LIFT_FUEL_KG, STEP_FUEL_KG, STEP_LOG_FRAMES};
+use efm_probe::lift::{
+    CONTACT_FUEL_KG, CONTACT_LOG_FRAMES, LIFT_FUEL_KG, STEP_FUEL_KG, STEP_LOG_FRAMES,
+};
 
 static HOST: Host<Probe> = Host::new();
 static LOCK: Mutex<()> = Mutex::new(());
@@ -21,6 +23,8 @@ const REST: f64 = 1.0;
 const FRAMES: usize = 3_000;
 /// Frames flown after the spawn frame for the step profile: 45 s of model time.
 const STEP_FRAMES: usize = 7_500;
+/// Frames flown after the spawn frame for the contact profile: 72 s of model time.
+const CONTACT_FRAMES: usize = 12_000;
 
 /// One flown frame: model time after the start, height above the rest height,
 /// vertical speed (up positive), and the loads read in that frame.
@@ -195,4 +199,88 @@ fn a_step_start_climbs_through_the_holds_then_climbs_fast() {
         run.iter().all(|s| s.moment.iter().all(|m| m.abs() < 1e-6)),
         "a level, still aircraft needs no moment"
     );
+}
+
+#[test]
+fn a_contact_start_lifts_off_and_touches_down_three_times_at_its_descent_speeds() {
+    let run = fly(StartKind::Hot, CONTACT_FUEL_KG, CONTACT_FRAMES);
+    // Lift-offs: frames that rise past AIRBORNE_M. Touchdowns: frames that reach
+    // the ground after one, with the vertical speed of the frame before. The test's
+    // floor lets the probe bounce less than AIRBORNE_M at a touchdown, as the loads
+    // it reads are a frame old.
+    const AIRBORNE_M: f64 = 0.001;
+    let mut lifts = Vec::new();
+    let mut touchdowns = Vec::new();
+    let mut airborne = false;
+    for (i, w) in run.windows(2).enumerate() {
+        if !airborne && w[1].height > AIRBORNE_M {
+            airborne = true;
+            lifts.push(i + 1);
+        }
+        if airborne && w[1].height == 0.0 {
+            airborne = false;
+            touchdowns.push((i + 1, -w[0].up_speed));
+        }
+    }
+    assert_eq!(lifts.len(), 3, "lift-offs at {lifts:?}");
+    assert_eq!(touchdowns.len(), 3, "touchdowns {touchdowns:?}");
+    for ((_, speed), want) in touchdowns.iter().zip([0.1, 0.25, 0.5]) {
+        assert!(
+            (speed - want).abs() < 0.01,
+            "touchdown speed {speed}, want {want}"
+        );
+    }
+    // Before each lift-off the push rises from half the weight to the full weight
+    // over 2 s, and no step larger than 0.2 of the weight follows into the climb, so
+    // the probe leaves the ground at the climb speed.
+    let weight = DcsSnapshot::AT_REST.mass.0 * G;
+    let ramp = (2.0 / SPAWN_DT) as usize;
+    let after = (0.5 / SPAWN_DT) as usize;
+    for &lift in &lifts {
+        let ground = lift
+            - run[..lift]
+                .iter()
+                .rev()
+                .take_while(|s| s.height > 0.0)
+                .count();
+        let push: Vec<f64> = run[ground - ramp..ground + after]
+            .iter()
+            .map(|s| s.force[1] / weight)
+            .collect();
+        assert!(push[0] < 0.55, "push at the ramp's start {}", push[0]);
+        let step = push
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f64::max);
+        assert!(step < 0.2, "a step of {step} of the weight in the push");
+        assert!(
+            run[lift].up_speed < 0.07,
+            "lift-off speed {}",
+            run[lift].up_speed
+        );
+    }
+    // Each lift-off follows a settle of at least 2.5 s on the ground, counted back
+    // from the last frame on the ground before it.
+    for &lift in &lifts {
+        let settle = run[..lift]
+            .iter()
+            .rev()
+            .skip_while(|s| s.height > 0.0)
+            .take_while(|s| s.height <= AIRBORNE_M)
+            .count();
+        assert!(settle as f64 * SPAWN_DT > 2.5, "settle {settle} frames");
+    }
+    let climb = run.iter().map(|s| s.up_speed).fold(0.0, f64::max);
+    assert!(climb < 0.07, "climb speed {climb}");
+    let top = run.iter().map(|s| s.height).fold(0.0, f64::max);
+    assert!((top - 0.5).abs() < 0.02, "top {top}");
+    // The loads end on the ground after the last settle, inside the logged window.
+    let first_zero = touchdowns[2].0 + run[touchdowns[2].0..].iter().position(zero).unwrap();
+    assert!(run[first_zero..].iter().all(zero), "loads after the end");
+    assert!(run[first_zero..].iter().all(|s| s.height <= AIRBORNE_M));
+    assert!(
+        (first_zero as u64) < CONTACT_LOG_FRAMES,
+        "loads end at frame {first_zero}"
+    );
+    assert!(run[..first_zero].iter().all(|s| !zero(s)), "loads before");
 }

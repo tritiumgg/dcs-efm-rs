@@ -15,7 +15,8 @@
 //! Sampling: calls of the exports in [`ALWAYS`] are always written. Calls of every
 //! other export are written for the first [`FULL_FRAMES`] frames (18 s) after each
 //! `ed_fm_configure`, or [`lift::STEP_LOG_FRAMES`] (48 s) when the start call arms
-//! the lift mode's step profile ([`lift::Lift::log_frames`]), then in every 100th
+//! the lift mode's step profile and [`lift::CONTACT_LOG_FRAMES`] (75 s) when it arms
+//! the contact profile ([`lift::Lift::log_frames`]), then in every 100th
 //! frame. In any frame, at most
 //! [`MAX_SAMPLED_PER_FRAME`] sampled calls other than `ed_fm_simulate` are written;
 //! the rest are counted in an `S` line. This bounds the log while the frame number
