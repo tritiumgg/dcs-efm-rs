@@ -6,7 +6,10 @@
 local SHAPE = "uh-60a" -- a stock shape name; its digits are part of the name, not a test value
 
 -- One wheel of the suspension table DCS passes to the EFM's ground model [unverified].
-local function probe_wheel(arg_post, arg_amortizer)
+-- damage_element links the post to a damage cell id, as in ED's helicopter
+-- suspension tables, FM/Config.lua of the OH-58D, SA342 and AH-64D (read from ED's
+-- files) [unverified].
+local function probe_wheel(arg_post, arg_amortizer, damage_element)
 	return {
 		amortizer_min_length                 = 0.0, -- test value
 		amortizer_max_length                 = 0.3, -- test value
@@ -26,6 +29,7 @@ local function probe_wheel(arg_post, arg_amortizer)
 		wheel_damage_force_factor            = 500.0, -- test value
 		arg_post                             = arg_post,
 		arg_amortizer                        = arg_amortizer,
+		damage_element                       = damage_element,
 	}
 end
 
@@ -57,9 +61,9 @@ PROBE_FM =
 	moment_of_inertia = {2000.0, 10000.0, 10000.0, 0.0}, -- test value, kg m^2: Ixx, Iyy, Izz, Ixy
 	suspension        =
 	{
-		probe_wheel(0, 1), -- test value: tail wheel, draw args 0 and 1
-		probe_wheel(5, 6), -- test value: left wheel, draw args 5 and 6
-		probe_wheel(3, 4), -- test value: right wheel, draw args 3 and 4
+		probe_wheel(0, 1, 83), -- test value: tail wheel, draw args 0 and 1; cell 83 is DCS's WHEEL_F
+		probe_wheel(5, 6, 84), -- test value: left wheel, draw args 5 and 6; cell 84 is DCS's WHEEL_L
+		probe_wheel(3, 4, 85), -- test value: right wheel, draw args 3 and 4; cell 85 is DCS's WHEEL_R
 	},
 }
 
