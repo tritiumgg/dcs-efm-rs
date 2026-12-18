@@ -142,18 +142,104 @@ test(DETACH_FIXED .. "'s start script logs each second, with and without the uni
 	assert(logs[3] == "EFMPROBE TAIL t=3.875 unit=none", "line with no unit found: " .. tostring(logs[3]))
 end)
 
-test(DETACH_FIXED .. ".miz holds the src dictionary", function()
-	local p = assert(io.popen("unzip -p " .. shell_quote(MOD_DIR .. "/Missions/" .. DETACH_FIXED .. ".miz") .. " l10n/DEFAULT/dictionary"))
+-- Checks that a mission's .miz holds the dictionary of its src folder.
+local function assert_miz_dictionary(n)
+	local p = assert(io.popen("unzip -p " .. shell_quote(MOD_DIR .. "/Missions/" .. n .. ".miz") .. " l10n/DEFAULT/dictionary"))
 	local packed = p:read("*a")
 	p:close()
-	local f = assert(io.open(mission_src(DETACH_FIXED) .. "/l10n/DEFAULT/dictionary", "rb"))
+	local f = assert(io.open(mission_src(n) .. "/l10n/DEFAULT/dictionary", "rb"))
 	local src = f:read("*a")
 	f:close()
-	assert(packed == src, DETACH_FIXED .. ".miz's dictionary differs from src")
+	assert(packed == src, n .. ".miz's dictionary differs from src")
+end
+
+test(DETACH_FIXED .. ".miz holds the src dictionary", function()
+	assert_miz_dictionary(DETACH_FIXED)
 end)
 
 test("probe-hot-detach stays on efm-probe-detach with no start script", function()
 	local m = load_global(mission_src("probe-hot-detach") .. "/mission", "mission")
 	assert(only_unit(m).type == "efm-probe-detach", "type " .. tostring(only_unit(m).type))
 	assert(next(m.trig.funcStartup) == nil, "probe-hot-detach has a start trigger")
+end)
+
+local CONTACT_FIXED = "probe-hot-contact-fixed"
+
+test(CONTACT_FIXED .. " flies efm-probe-fixed with 150 kg of fuel", function()
+	local u = only_unit(load_global(mission_src(CONTACT_FIXED) .. "/mission", "mission"))
+	assert(u.type == "efm-probe-fixed", "type " .. tostring(u.type))
+	-- 150 kg, a test value, arms the probe's contact profile, as in probe-hot-contact.
+	assert(u.payload.fuel == 150, "fuel " .. tostring(u.payload.fuel))
+end)
+
+test(CONTACT_FIXED .. " has a start script that logs inAir and height", function()
+	local dir = mission_src(CONTACT_FIXED)
+	local m = load_global(dir .. "/mission", "mission")
+	local scripts = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))
+	assert(#scripts == 1, #scripts .. " start scripts")
+	local s = scripts[1]
+	assert(s:find(":inAir()", 1, true), "script does not name inAir")
+	assert(s:find("land.getHeight(", 1, true), "script does not name land.getHeight")
+	assert(s:find("Unit.getByName(\"" .. only_unit(m).name .. "\")", 1, true), "script does not look up the probe unit by its name")
+end)
+
+-- Runs the start script with stubs of the DCS mission scripting calls it makes,
+-- while the unit exists and after it is gone, and checks the lines it logs.
+test(CONTACT_FIXED .. "'s start script logs each frame, with and without the unit", function()
+	local dir = mission_src(CONTACT_FIXED)
+	local m = load_global(dir .. "/mission", "mission")
+	local s = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))[1]
+	local chunk = assert(loadstring(s, CONTACT_FIXED .. " start script"))
+	-- clock is what timer.getTime() returns: a time apart from the scheduler's
+	-- argument, so the lines and next times show which one the script uses.
+	local logs, scheduled, found, clock = {}, nil, true, 0.5
+	local unit = {
+		isExist = function() return true end,
+		inAir = function() return false end,
+		getPoint = function() return {x = 100, y = 12.5, z = -200} end,
+	}
+	setfenv(chunk, {
+		string = string,
+		tostring = tostring,
+		env = {info = function(l) logs[#logs + 1] = l end},
+		land = {
+			getHeight = function(p)
+				assert(p.x == 100 and p.y == -200 and p.z == nil, "land.getHeight takes x and z as x and y")
+				return 10.25
+			end,
+		},
+		timer = {
+			getTime = function() return clock end,
+			scheduleFunction = function(fn, a, t) scheduled = {fn = fn, arg = a, t = t} end,
+		},
+		Unit = {getByName = function(n) return found and n == only_unit(m).name and unit or nil end},
+	})
+	chunk()
+	assert(scheduled and scheduled.t == clock + 0.001, "the script does not schedule itself 1 ms ahead")
+	clock = 1.625
+	local t = scheduled.fn(scheduled.arg, 9)
+	assert(t == clock + 0.001, "next call at " .. tostring(t))
+	unit.inAir = function() return true end
+	clock = 1.6875
+	assert(scheduled.fn(scheduled.arg, 9) == clock + 0.001, "the schedule does not follow the clock")
+	unit.isExist = function() return false end
+	clock = 2.75
+	assert(scheduled.fn(scheduled.arg, 9) == clock + 0.001, "the schedule continues when the unit no longer exists")
+	found = false
+	clock = 3.875
+	assert(scheduled.fn(scheduled.arg, 9) == clock + 0.001, "the schedule continues when the unit is not found")
+	assert(logs[1] == "EFMPROBE AIR t=1.625 air=false agl=2.2500", "line " .. tostring(logs[1]))
+	assert(logs[2] == "EFMPROBE AIR t=1.688 air=true agl=2.2500", "line in the air: " .. tostring(logs[2]))
+	assert(logs[3] == "EFMPROBE AIR t=2.750 unit=none", "line without the unit: " .. tostring(logs[3]))
+	assert(logs[4] == "EFMPROBE AIR t=3.875 unit=none", "line with no unit found: " .. tostring(logs[4]))
+end)
+
+test(CONTACT_FIXED .. ".miz holds the src dictionary", function()
+	assert_miz_dictionary(CONTACT_FIXED)
+end)
+
+test("probe-hot-contact stays on efm-probe with no start script", function()
+	local m = load_global(mission_src("probe-hot-contact") .. "/mission", "mission")
+	assert(only_unit(m).type == "efm-probe", "type " .. tostring(only_unit(m).type))
+	assert(next(m.trig.funcStartup) == nil, "probe-hot-contact has a start trigger")
 end)
