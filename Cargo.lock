@@ -19,14 +19,14 @@ dependencies = [
 
 [[package]]
 name = "dcs-efm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dcs-efm",
 ]
 
 [[package]]
 name = "dll-check"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dcs-efm",
  "object",
@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "efm-probe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dcs-efm",
 ]
@@ -90,11 +90,11 @@ dependencies = [
 
 [[package]]
 name = "probe-install"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "trace-cut"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dcs-efm",
  "efm-probe",
