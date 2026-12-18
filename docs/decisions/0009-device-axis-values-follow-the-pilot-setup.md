@@ -12,7 +12,7 @@ Probe sessions with the owner's input devices connected (among them a force-feed
 - Scripted values arrive unchanged with a device bound: a pitch hold of 0.3125 arrived bit for bit before the owner set an invert and a curve on the pitch axis, and 0.3125 and -0.6875 on 2001, 2002, 2003, 2004 and 2087 arrived bit for bit after it (DCS 2.9.33.31054, `fixtures/dcs/device-axes.log`).
 - A held scripted value lasts until DCS sends the next device value on that axis. The pedals, sent in almost every frame, replaced a hold 2-3 frames later. A stick left alone kept a pitch hold for 9,542 frames. Throttle and collective, with no device bound, kept their holds to the end of the spawn (`device-axes.log`). That DCS sends a device value when the device's reading changes is unverified: it also sent values equal to the one before.
 - DCS sends no resting value of a still axis at a spawn. A pedal axis whose reading changed in almost every input poll arrived in every spawn frame; untouched stick axes first came 34 to 503 frames after `ed_fm_configure`; collective and throttle never came from a device (`fixtures/dcs/device-spawn.log`).
-- The pilot's DCS invert flips the sign of a device value. With the pitch invert and a curve set, the owner's full forward push arrived as +1 on 2001 (DCS 2.9.33.31054, `fixtures/dcs/device-forward.log`). With no invert and no curve in DCS, the same push on the same stick arrived as -1.0 (a probe session in DCS 2.9.34.31370; the value fell from -0.217 at rest to -1.0). The two pushes ran in different DCS builds.
+- The pilot's DCS invert flips the sign of a device value. With the pitch invert and a curve set, the owner's full forward push arrived as +1 on 2001 (DCS 2.9.33.31054, `fixtures/dcs/device-forward.log`). With no invert and no curve in DCS, the same push on the same stick arrived as -1.0 (DCS 2.9.34.31370, `fixtures/dcs/device-push.log`; the value fell from -0.217 at rest to -1.0). The two pushes ran in different DCS builds.
 - The owner's stick is also inverted at the device by its vendor software, by the owner's account. So the sign full forward gives on a device with no vendor invert is unverified.
 
 ## Decision
@@ -22,7 +22,7 @@ The `Command` constants keep the signs DCS's stock aircraft give scripted values
 - The signs of ADR 0001 stand for scripted values: +2001 cyclic aft, +2002 cyclic right, +2003 right pedal, +2087 collective down (-1 full up), +2004 throttle toward idle (-1 full throttle).
 - A device value's sign is the pilot's setup: the device, its vendor software, and the DCS invert and curve. The EFM cannot tell them apart and does not try.
 - An EFM keeps its own default for each axis from each start until DCS sends that axis, since DCS sends no resting value at a spawn.
-- `crates/dcs-efm/tests/trace_signs.rs` pins the unchanged scripted values with devices and shaping, the device value that ends each hold, and forward as +1 with the invert set.
+- `crates/dcs-efm/tests/trace_signs.rs` pins the unchanged scripted values with devices and shaping, the device value that ends each hold, forward as +1 with the invert set, and forward as -1.0 with no DCS invert.
 
 ## Alternatives Considered
 

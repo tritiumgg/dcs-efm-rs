@@ -1,4 +1,4 @@
-//! The sign conventions DCS 2.9.33 shows in the probe traces under
+//! The sign conventions DCS 2.9.33 and 2.9.34 show in the probe traces under
 //! `fixtures/dcs/`, checked against the binding's conversions.
 
 use std::f64::consts::{PI, TAU};
@@ -444,4 +444,47 @@ fn device_pitch_changes_sign_across_the_shaping_and_forward_arrives_as_plus_one(
         .collect();
     assert_eq!(fwd.iter().copied().fold(f32::MIN, f32::max), 1.0);
     assert!(fwd.iter().all(|&v| v > -1e-4), "only forward");
+}
+
+#[test]
+fn device_forward_arrives_as_minus_one_with_no_dcs_invert() {
+    // DCS 2.9.34.31370, no invert and no curve set in DCS; the stick's vendor
+    // software inverts its Y axis (owner's statement). The owner pushed the stick
+    // full forward, held it, brought it back by hand and left it.
+    let pitch: Vec<(u64, f32)> = commands("device-push.log")
+        .into_iter()
+        .filter(|c| c.1 == Command::PITCH)
+        .map(|c| (c.0, c.2))
+        .collect();
+    assert_eq!(pitch.len(), 1_864);
+
+    // At rest before the push: -0.217.
+    let rest: Vec<f32> = pitch.iter().filter(|p| p.0 < 26_620).map(|p| p.1).collect();
+    assert_eq!(rest.len(), 7);
+    assert!(
+        rest.iter().all(|v| (-0.218..-0.217).contains(v)),
+        "{rest:?}"
+    );
+
+    // Full forward arrives as exactly -1.0, in frame 26,730. Pitch is below -0.95
+    // from frame 26,723 to 27,323; DCS sends no pitch in frames 26,731-27,312
+    // while the stick stays at the stop (raw log).
+    let min = pitch.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    assert_eq!(min, -1.0);
+    assert_eq!(pitch.iter().find(|p| p.1 == -1.0).unwrap().0, 26_730);
+    let below: Vec<u64> = pitch.iter().filter(|p| p.1 < -0.95).map(|p| p.0).collect();
+    assert_eq!((below[0], *below.last().unwrap()), (26_723, 27_323));
+
+    // Only forward: every value is below 0. The return passes -0.0026 and settles
+    // near -0.068, where the owner left the stick.
+    assert!(pitch.iter().all(|p| p.1 < 0.0));
+    let max = pitch.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+    assert!((-0.003..-0.002).contains(&max), "{max}");
+    let end: Vec<f32> = pitch
+        .iter()
+        .filter(|p| p.0 >= 27_620)
+        .map(|p| p.1)
+        .collect();
+    assert!(!end.is_empty());
+    assert!(end.iter().all(|v| (-0.07..-0.066).contains(v)), "{end:?}");
 }
