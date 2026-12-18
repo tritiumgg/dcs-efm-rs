@@ -946,3 +946,58 @@ fn fake_dcs_writes_the_draw_args_dcs_writes() {
         }
     }
 }
+
+static COCKPIT: Mutex<Vec<(bool, usize)>> = Mutex::new(Vec::new());
+
+struct Cockpit;
+
+impl Efm for Cockpit {
+    fn configure(_cfg: &DcsConfig<'_>) -> Self {
+        Cockpit
+    }
+    fn trace(rec: &CallRecord<'_>) {
+        if rec.export == Export::SetFc3CockpitDrawArgsV2
+            && let [(_, array), (_, Arg::Usize(size))] = rec.args
+        {
+            COCKPIT
+                .lock()
+                .unwrap()
+                .push((matches!(array, Arg::Ptr), *size));
+        }
+    }
+    fn fc3_cockpit_draw_args(&self, out: &mut dcs_efm::DrawArgs<'_>) {
+        out.set(0, 0.5);
+    }
+}
+
+static COCKPIT_HOST: Host<Cockpit> = Host::new();
+
+#[test]
+fn fake_dcs_passes_the_cockpit_array_dcs_passes() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // `cockpit.log`: the probe with a cockpit shape gets an array of 1024 at every
+    // cockpit call.
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join("cockpit.log")).unwrap();
+    let traced: std::collections::BTreeSet<(bool, usize)> = parse(&log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::Call(c) if c.export == Export::SetFc3CockpitDrawArgsV2 => Some((
+                matches!(c.arg("array"), Some(dcs_efm::replay::Value::Ptr)),
+                c.arg("size").unwrap().usize().unwrap(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(traced, [(true, 1024)].into());
+
+    COCKPIT.lock().unwrap().clear();
+    let snap = probe_snapshot(StartKind::Hot);
+    let mut dcs = FakeDcs::new(&COCKPIT_HOST);
+    dcs.spawn(c"C:\\Mods\\T", StartKind::Hot, &snap, 200.0);
+    let got: std::collections::BTreeSet<_> = COCKPIT.lock().unwrap().iter().copied().collect();
+    assert_eq!(got, traced);
+    // The aircraft's write stays in the array.
+    assert_eq!(dcs.cockpit_draw_arg(0), Some(0.5));
+    dcs.release();
+}

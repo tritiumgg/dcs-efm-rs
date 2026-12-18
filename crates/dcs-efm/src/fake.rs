@@ -279,6 +279,7 @@ const LERX: u32 = 3;
 pub struct FakeDcs<'h, T: Efm> {
     host: &'h Host<T>,
     draw_args: [f32; DRAW_ARGS],
+    cockpit_draw_args: [f32; DRAW_ARGS],
     /// `ed_fm_set_draw_args_v2` calls since the last `ed_fm_configure`.
     draw_calls: u64,
     /// Frames since the last `ed_fm_configure`; the spawn frame is 0.
@@ -316,6 +317,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         Self {
             host,
             draw_args: [0.0; DRAW_ARGS],
+            cockpit_draw_args: [0.0; DRAW_ARGS],
             draw_calls: 0,
             frame_no: 0,
             ticks: 0,
@@ -363,6 +365,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         // DCS passes a fresh array at each spawn [seen in DCS 2.9.34.31370: the first
         // `D` line of each spawn lists only the first call's entries].
         self.draw_args = [0.0; DRAW_ARGS];
+        self.cockpit_draw_args = [0.0; DRAW_ARGS];
         (self.draw_calls, self.frame_no, self.ticks) = (0, 0, 0);
         (self.after_configure)();
         h.ed_fm_unlimited_fuel(0);
@@ -403,10 +406,12 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         self.params(&DRAW_PARAMS);
         self.draw();
         self.params(&SPAWN_DRAW2_PARAMS);
-        // The cockpit's call comes from a second thread, with no array [seen in DCS
-        // 2.9.33: `cold.log` lines 75 on].
-        // SAFETY: a null array with size 0.
-        unsafe { h.ed_fm_set_fc3_cockpit_draw_args_v2(null_mut(), 0) };
+        // The cockpit's call comes from a second thread [seen in DCS 2.9.33: `cold.log`
+        // lines 75 on]. `FakeDcs` models an aircraft with a cockpit shape, which got
+        // an array of 1024 (see `cockpit_draw_arg`).
+        let len = self.cockpit_draw_args.len();
+        // SAFETY: the array is live and `len` long.
+        unsafe { h.ed_fm_set_fc3_cockpit_draw_args_v2(self.cockpit_draw_args.as_mut_ptr(), len) };
         for (i, &(id, value)) in SPAWN_COMMANDS.iter().enumerate() {
             h.ed_fm_set_command(id, value);
             if i < 2 {
@@ -649,6 +654,20 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
     /// `ed_fm_release`.
     pub fn release(&self) {
         self.host.ed_fm_release();
+    }
+
+    /// Cockpit draw argument `i` as the aircraft last wrote it through
+    /// `ed_fm_set_fc3_cockpit_draw_args_v2`. `FakeDcs` models an aircraft with a
+    /// cockpit shape: it passes that call an array of [`DRAW_ARGS`], fresh at each
+    /// spawn, and writes nothing into it. DCS 2.9.34 passed such an array, and wrote
+    /// nothing into it, for the probe with the stock `Cockpit_Su-25T` shape [seen in
+    /// DCS 2.9.34.31370: `fixtures/dcs/cockpit.log`; `fixtures/dcs/draw.log`, whose
+    /// marker spawn kept the probe's marker in it]; DCS 2.9.33 passed a null array of
+    /// size 0 for the probe with no shape [seen in DCS 2.9.33.31054: `cold.log`]. That
+    /// the shape, not the build, makes the difference is likely but \[unverified\]: no
+    /// spawn shows 2.9.34 without a shape.
+    pub fn cockpit_draw_arg(&self, i: usize) -> Option<f32> {
+        self.cockpit_draw_args.get(i).copied()
     }
 
     /// Draw argument `i` as the aircraft last wrote it through
