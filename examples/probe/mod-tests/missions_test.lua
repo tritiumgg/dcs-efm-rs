@@ -85,7 +85,9 @@ test(DETACH_FIXED .. " has probe-hot-detach's five blast triggers", function()
 		end
 	end
 	assert(blasts == 5, blasts .. " blasts")
-	assert(m.triggers.zones[1].x == d.triggers.zones[1].x and m.triggers.zones[1].y == d.triggers.zones[1].y, "zone moved")
+	local z, dz = m.triggers.zones[1], d.triggers.zones[1]
+	assert(z.x == dz.x and z.y == dz.y, "zone moved")
+	assert(z.radius == dz.radius, "zone radius " .. tostring(z.radius))
 end)
 
 test(DETACH_FIXED .. " has a start script that logs getDrawArgumentValue(81) and life", function()
@@ -106,9 +108,11 @@ test(DETACH_FIXED .. "'s start script logs each second, with and without the uni
 	local m = load_global(dir .. "/mission", "mission")
 	local s = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))[1]
 	local chunk = assert(loadstring(s, DETACH_FIXED .. " start script"))
-	local logs, scheduled, alive = {}, nil, true
+	-- clock is what timer.getTime() returns: a time apart from the scheduler's
+	-- argument, so the lines show which one the script logs.
+	local logs, scheduled, found, clock = {}, nil, true, 0.5
 	local unit = {
-		isExist = function() return alive end,
+		isExist = function() return true end,
 		getDrawArgumentValue = function(_, n) assert(n == 81, "arg " .. tostring(n)) return 0.25 end,
 		getLife = function() return 100 end,
 	}
@@ -117,21 +121,25 @@ test(DETACH_FIXED .. "'s start script logs each second, with and without the uni
 		tostring = tostring,
 		env = {info = function(l) logs[#logs + 1] = l end},
 		timer = {
-			getTime = function() return 0 end,
+			getTime = function() return clock end,
 			scheduleFunction = function(fn, a, t) scheduled = {fn = fn, arg = a, t = t} end,
 		},
-		Unit = {getByName = function(n) return n == only_unit(m).name and unit or nil end},
+		Unit = {getByName = function(n) return found and n == only_unit(m).name and unit or nil end},
 	})
 	chunk()
-	assert(scheduled and scheduled.t == 1, "the script does not schedule itself 1 s ahead")
+	assert(scheduled and scheduled.t == 1.5, "the script does not schedule itself 1 s ahead")
+	clock = 1.625
 	local t = scheduled.fn(scheduled.arg, scheduled.t)
-	assert(t == 2, "next call at " .. tostring(t))
+	assert(t == 2.5, "next call at " .. tostring(t))
 	unit.isExist = function() return false end
-	assert(scheduled.fn(scheduled.arg, t) == 3, "the schedule stops when the unit is gone")
-	alive = false
-	assert(scheduled.fn(scheduled.arg, 3) == 4, "the schedule stops when the unit is not found")
-	assert(logs[1] == "EFMPROBE TAIL t=1.000 arg81=0.25 life=100", "line " .. tostring(logs[1]))
-	assert(logs[2] == "EFMPROBE TAIL t=2.000 unit=none" and logs[3] == "EFMPROBE TAIL t=3.000 unit=none", "lines without the unit: " .. tostring(logs[2]) .. ", " .. tostring(logs[3]))
+	clock = 2.75
+	assert(scheduled.fn(scheduled.arg, t) == 3.5, "the schedule continues when the unit no longer exists")
+	found = false
+	clock = 3.875
+	assert(scheduled.fn(scheduled.arg, 3.5) == 4.5, "the schedule continues when the unit is not found")
+	assert(logs[1] == "EFMPROBE TAIL t=1.625 arg81=0.25 life=100", "line " .. tostring(logs[1]))
+	assert(logs[2] == "EFMPROBE TAIL t=2.750 unit=none", "line without the unit: " .. tostring(logs[2]))
+	assert(logs[3] == "EFMPROBE TAIL t=3.875 unit=none", "line with no unit found: " .. tostring(logs[3]))
 end)
 
 test(DETACH_FIXED .. ".miz holds the src dictionary", function()

@@ -2,11 +2,12 @@ dictionary =
 {
 	["DictKey_ActionText_6"] = "-- Writes the probe's tail draw argument (81) and life to dcs.log each second.\
 local function log_tail(_, now)\
+	local t = timer.getTime()\
 	local u = Unit.getByName(\"Probe Hot Detach Fixed\")\
 	if u and u:isExist() then\
-		env.info(string.format(\"EFMPROBE TAIL t=%.3f arg81=%s life=%s\", now, tostring(u:getDrawArgumentValue(81)), tostring(u:getLife())))\
+		env.info(string.format(\"EFMPROBE TAIL t=%.3f arg81=%s life=%s\", t, tostring(u:getDrawArgumentValue(81)), tostring(u:getLife())))\
 	else\
-		env.info(string.format(\"EFMPROBE TAIL t=%.3f unit=none\", now))\
+		env.info(string.format(\"EFMPROBE TAIL t=%.3f unit=none\", t))\
 	end\
 	return now + 1\
 end\
