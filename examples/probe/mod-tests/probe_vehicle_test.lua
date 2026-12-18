@@ -107,10 +107,10 @@ local function mainpanel_globals(folder)
 	return env
 end
 
-test("efm-probe-noshape is efm-probe-fixed with its own cockpit folder", function()
-	local v = assert(variant("efm-probe-noshape"), "no variant efm-probe-noshape")
+-- Asserts that variant v has efm-probe-fixed's shape, wreck, gear positions,
+-- damage cells and posts, and returns efm-probe-fixed.
+local function assert_like_fixed(v)
 	local f = assert(variant("efm-probe-fixed"), "no variant efm-probe-fixed")
-	assert(v.cockpit == "/Cockpit/ScriptsNoShape/", "cockpit " .. tostring(v.cockpit))
 	assert(v.shape == f.shape and v.wreck == f.wreck, "shape or wreck differs from efm-probe-fixed")
 	assert(same_vec(v.main_gear_pos, f.main_gear_pos) and same_vec(v.nose_gear_pos, f.nose_gear_pos), "gear positions differ")
 	for id in pairs(f.damage) do
@@ -124,6 +124,13 @@ test("efm-probe-noshape is efm-probe-fixed with its own cockpit folder", functio
 		assert(same_vec(post.pos, f.suspension[i].pos), "post " .. i .. " pos differs")
 		assert(post.collision_shell_name == f.suspension[i].collision_shell_name, "post " .. i .. " cell differs")
 	end
+	return f
+end
+
+test("efm-probe-noshape is efm-probe-fixed with its own cockpit folder", function()
+	local v = assert(variant("efm-probe-noshape"), "no variant efm-probe-noshape")
+	assert(v.cockpit == "/Cockpit/ScriptsNoShape/", "cockpit " .. tostring(v.cockpit))
+	assert_like_fixed(v)
 end)
 
 test("efm-probe-noshape's cockpit folder exists and names no shape", function()
@@ -171,13 +178,16 @@ local function shell_quote(s)
 end
 
 -- The files under Sounds/ named by an sdef's wave, a path relative to Sounds/
--- without extension (read from ED's files), with any extension or none.
+-- without extension (read from ED's files), with any extension or none. File
+-- names compare without case, as Windows's file system does; whether DCS's own
+-- lookup ignores case is [unverified]. The folder path compares with case.
 local function wave_files(wave)
 	local dir, base = ("/" .. wave):match("^(.*)/([^/]*)$")
+	base = base:lower()
 	local found = {}
 	local p = assert(io.popen("find " .. shell_quote(MOD_DIR .. "/Sounds" .. dir) .. " -maxdepth 1 -type f 2>/dev/null"))
 	for l in p:lines() do
-		local file = l:match("[^/]*$")
+		local file = l:match("[^/]*$"):lower()
 		if file == base or file:sub(1, #base + 1) == base .. "." then
 			found[#found + 1] = l
 		end
@@ -190,20 +200,8 @@ local NOWAVE_SOUND = "Aircrafts/Engines/EfmProbeNoWave"
 
 test("efm-probe-nowave is efm-probe-fixed with the EfmProbeNoWave rotor sound", function()
 	local v = assert(variant("efm-probe-nowave"), "no variant efm-probe-nowave")
-	local f = assert(variant("efm-probe-fixed"), "no variant efm-probe-fixed")
-	assert(v.shape == f.shape and v.wreck == f.wreck and v.cockpit == f.cockpit, "shape, wreck or cockpit differs from efm-probe-fixed")
-	assert(same_vec(v.main_gear_pos, f.main_gear_pos) and same_vec(v.nose_gear_pos, f.nose_gear_pos), "gear positions differ")
-	for id in pairs(f.damage) do
-		assert(v.damage[id], "no damage cell " .. id)
-	end
-	for id in pairs(v.damage) do
-		assert(f.damage[id], "extra damage cell " .. id)
-	end
-	assert(#v.suspension == #f.suspension, "post count differs")
-	for i, post in ipairs(v.suspension) do
-		assert(same_vec(post.pos, f.suspension[i].pos), "post " .. i .. " pos differs")
-		assert(post.collision_shell_name == f.suspension[i].collision_shell_name, "post " .. i .. " cell differs")
-	end
+	local f = assert_like_fixed(v)
+	assert(v.cockpit == f.cockpit, "cockpit " .. tostring(v.cockpit))
 	local t = assert(added("efm-probe-nowave"), "add_aircraft did not get efm-probe-nowave")
 	assert(t.sound_name == NOWAVE_SOUND, "sound_name " .. tostring(t.sound_name))
 	assert(t.engine_data.sound_name == added("efm-probe-fixed").engine_data.sound_name, "engine sound differs from efm-probe-fixed")
