@@ -50,7 +50,41 @@ mission =
 		["actions"] = {
 			[1] = "a_explosion(1, 1, 10); mission.trig.func[1]=nil;",
 			[2] = "a_explosion(2, 46, 10); mission.trig.func[2]=nil;",
-			[3] = "a_do_script(getValueDictByKey(\"DictKey_ActionText_6\"));",
+			[3] = "a_do_script(\"-- Writes to dcs.log the ground height at each blast zone's center once, every\\\
+-- S_EVENT_DEAD with the object's name, and each static's life at 15 s and 25 s,\\\
+-- 5 s after each blast.\\\
+local function log(s)\\\
+	env.info(string.format(\\\"EFMPROBE BOOM t=%.3f %s\\\", timer.getTime(), s))\\\
+end\\\
+for _, n in ipairs({\\\"Zone A\\\", \\\"Zone B\\\"}) do\\\
+	local z = trigger.misc.getZone(n)\\\
+	if z then\\\
+		log(string.format(\\\"zone=%s ground=%.2f\\\", n, land.getHeight({x = z.point.x, y = z.point.z})))\\\
+	else\\\
+		log(string.format(\\\"zone=%s ground=none\\\", n))\\\
+	end\\\
+end\\\
+world.addEventHandler({\\\
+	onEvent = function(_, e)\\\
+		if e.id == world.event.S_EVENT_DEAD then\\\
+			local ok, name = pcall(function() return e.initiator:getName() end)\\\
+			log(\\\"dead=\\\" .. (ok and tostring(name) or \\\"none\\\"))\\\
+		end\\\
+	end,\\\
+})\\\
+local function log_life()\\\
+	for _, n in ipairs({\\\"Static A\\\", \\\"Static B\\\"}) do\\\
+		local o = StaticObject.getByName(n)\\\
+		if o and o:isExist() then\\\
+			log(string.format(\\\"static=%s life=%s\\\", n, tostring(o:getLife())))\\\
+		else\\\
+			log(string.format(\\\"static=%s life=none\\\", n))\\\
+		end\\\
+	end\\\
+end\\\
+timer.scheduleFunction(log_life, nil, 15)\\\
+timer.scheduleFunction(log_life, nil, 25)\\\
+\");",
 		},
 		["events"] = {},
 		["custom"] = {},
@@ -73,7 +107,7 @@ mission =
 			[3] = "if mission.trig.conditions[3]() then mission.trig.actions[3]() end",
 		},
 	}, -- end of ["trig"]
-	["maxDictId"] = 6,
+	["maxDictId"] = 5,
 	["result"] = 
 	{
 		["offline"] = 
@@ -531,7 +565,41 @@ mission =
 			["predicate"] = "triggerStart",
 			["actions"] =
 			{
-				[1] = { ["predicate"] = "a_do_script", ["text"] = "DictKey_ActionText_6", ["KeyDict_text"] = "DictKey_ActionText_6", },
+				[1] = { ["predicate"] = "a_do_script", ["text"] = "-- Writes to dcs.log the ground height at each blast zone's center once, every\
+-- S_EVENT_DEAD with the object's name, and each static's life at 15 s and 25 s,\
+-- 5 s after each blast.\
+local function log(s)\
+	env.info(string.format(\"EFMPROBE BOOM t=%.3f %s\", timer.getTime(), s))\
+end\
+for _, n in ipairs({\"Zone A\", \"Zone B\"}) do\
+	local z = trigger.misc.getZone(n)\
+	if z then\
+		log(string.format(\"zone=%s ground=%.2f\", n, land.getHeight({x = z.point.x, y = z.point.z})))\
+	else\
+		log(string.format(\"zone=%s ground=none\", n))\
+	end\
+end\
+world.addEventHandler({\
+	onEvent = function(_, e)\
+		if e.id == world.event.S_EVENT_DEAD then\
+			local ok, name = pcall(function() return e.initiator:getName() end)\
+			log(\"dead=\" .. (ok and tostring(name) or \"none\"))\
+		end\
+	end,\
+})\
+local function log_life()\
+	for _, n in ipairs({\"Static A\", \"Static B\"}) do\
+		local o = StaticObject.getByName(n)\
+		if o and o:isExist() then\
+			log(string.format(\"static=%s life=%s\", n, tostring(o:getLife())))\
+		else\
+			log(string.format(\"static=%s life=none\", n))\
+		end\
+	end\
+end\
+timer.scheduleFunction(log_life, nil, 15)\
+timer.scheduleFunction(log_life, nil, 25)\
+", },
 			},
 		},
 	},

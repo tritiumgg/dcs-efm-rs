@@ -53,7 +53,19 @@ mission =
 			[3] = "a_explosion(1, 21, 10); mission.trig.func[3]=nil;",
 			[4] = "a_explosion(1, 21, 20); mission.trig.func[4]=nil;",
 			[5] = "a_explosion(1, 21, 50); mission.trig.func[5]=nil;",
-			[6] = "a_do_script(getValueDictByKey(\"DictKey_ActionText_6\"));",
+			[6] = "a_do_script(\"-- Writes the probe's tail draw argument (81) and life to dcs.log each second.\\\
+local function log_tail(_, now)\\\
+	local t = timer.getTime()\\\
+	local u = Unit.getByName(\\\"Probe Hot Detach Fixed\\\")\\\
+	if u and u:isExist() then\\\
+		env.info(string.format(\\\"EFMPROBE TAIL t=%.3f arg81=%s life=%s\\\", t, tostring(u:getDrawArgumentValue(81)), tostring(u:getLife())))\\\
+	else\\\
+		env.info(string.format(\\\"EFMPROBE TAIL t=%.3f unit=none\\\", t))\\\
+	end\\\
+	return now + 1\\\
+end\\\
+timer.scheduleFunction(log_tail, nil, timer.getTime() + 1)\\\
+\");",
 		},
 		["events"] = {},
 		["custom"] = {},
@@ -85,7 +97,7 @@ mission =
 			[6] = "if mission.trig.conditions[6]() then mission.trig.actions[6]() end",
 		},
 	}, -- end of ["trig"]
-	["maxDictId"] = 6,
+	["maxDictId"] = 5,
 	["result"] = 
 	{
 		["offline"] = 
@@ -484,7 +496,19 @@ mission =
 			["predicate"] = "triggerStart",
 			["actions"] =
 			{
-				[1] = { ["predicate"] = "a_do_script", ["text"] = "DictKey_ActionText_6", ["KeyDict_text"] = "DictKey_ActionText_6", },
+				[1] = { ["predicate"] = "a_do_script", ["text"] = "-- Writes the probe's tail draw argument (81) and life to dcs.log each second.\
+local function log_tail(_, now)\
+	local t = timer.getTime()\
+	local u = Unit.getByName(\"Probe Hot Detach Fixed\")\
+	if u and u:isExist() then\
+		env.info(string.format(\"EFMPROBE TAIL t=%.3f arg81=%s life=%s\", t, tostring(u:getDrawArgumentValue(81)), tostring(u:getLife())))\
+	else\
+		env.info(string.format(\"EFMPROBE TAIL t=%.3f unit=none\", t))\
+	end\
+	return now + 1\
+end\
+timer.scheduleFunction(log_tail, nil, timer.getTime() + 1)\
+", },
 			},
 		},
 	},

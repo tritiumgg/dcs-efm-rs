@@ -34,11 +34,12 @@ local function only_unit(mission)
 	return units[1]
 end
 
--- The script text of each a_do_script action in a mission's start triggers. The
--- mission editor keeps the text in l10n/DEFAULT/dictionary under the key the
--- action names, and calls a_do_script(getValueDictByKey(key)) (read from pydcs,
--- an open-source mission writer [unverified]).
-local function start_scripts(mission, dictionary)
+-- The script text of each a_do_script action in a mission's start triggers. For
+-- a mission `version` of 19 or more, the action's `text` is the script source
+-- itself, not a dictionary key, and trig.actions holds a_do_script(<the source as
+-- a Lua string>) (MissionEditor/modules/me_trigrules.lua, read from ED's files).
+local function start_scripts(mission)
+	assert(mission.version >= 19, "mission version " .. tostring(mission.version))
 	local scripts = {}
 	for i, rule in pairs(mission.trigrules) do
 		if rule.predicate == "triggerStart" then
@@ -46,10 +47,12 @@ local function start_scripts(mission, dictionary)
 			assert(mission.trig.func[i] == nil, "start trigger " .. i .. " also runs each check")
 			for _, a in pairs(rule.actions) do
 				if a.predicate == "a_do_script" then
-					local text = assert(dictionary[a.text], "no dictionary entry " .. tostring(a.text))
-					assert(a.KeyDict_text == a.text, "KeyDict_text differs from text")
-					local call = "a_do_script(getValueDictByKey(\"" .. a.text .. "\"));"
-					assert(mission.trig.actions[i]:find(call, 1, true), "trig.actions[" .. i .. "] does not call " .. call)
+					local text = a.text
+					assert(type(text) == "string" and not text:find("^DictKey_"), "action text is a dictionary key: " .. tostring(text))
+					assert(loadstring(text), "action text does not compile")
+					assert(a.KeyDict_text == nil, "action has a KeyDict_text")
+					local call = "a_do_script(" .. string.format("%q", text) .. ");"
+					assert(mission.trig.actions[i] == call, "trig.actions[" .. i .. "] is not a_do_script(<the action text>)")
 					scripts[#scripts + 1] = text
 				end
 			end
@@ -57,6 +60,43 @@ local function start_scripts(mission, dictionary)
 	end
 	return scripts
 end
+
+-- The highest number N among a dictionary's DictKey_*_N keys.
+local function max_dict_id(dictionary)
+	local max = 0
+	for k in pairs(dictionary) do
+		local id = assert(tonumber(k:match("^DictKey_.*_(%d+)$")), "key " .. k)
+		max = math.max(max, id)
+	end
+	return max
+end
+
+for _, n in ipairs({"probe-hot-detach-fixed", "probe-hot-contact-fixed", "probe-hot-explode-alt"}) do
+	test(n .. " keeps no start script in its dictionary", function()
+		local m = load_global(mission_src(n) .. "/mission", "mission")
+		local d = load_global(mission_src(n) .. "/l10n/DEFAULT/dictionary", "dictionary")
+		for k in pairs(d) do
+			assert(not k:find("^DictKey_ActionText_"), "dictionary entry " .. k)
+		end
+		assert(m.maxDictId == max_dict_id(d), "maxDictId " .. tostring(m.maxDictId))
+	end)
+end
+
+test("no a_do_script action in any mission has a KeyDict_text", function()
+	local p = assert(io.popen("find " .. shell_quote(MOD_DIR .. "/Missions/src") .. " -mindepth 1 -maxdepth 1 -type d"))
+	local count = 0
+	for dir in p:lines() do
+		local m = load_global(dir .. "/mission", "mission")
+		for i, rule in pairs(m.trigrules or {}) do
+			for _, a in pairs(rule.actions or {}) do
+				assert(not (a.predicate == "a_do_script" and a.KeyDict_text ~= nil), dir .. " trigger " .. i .. " has a KeyDict_text")
+			end
+		end
+		count = count + 1
+	end
+	p:close()
+	assert(count > 0, "no missions")
+end)
 
 local DETACH_FIXED = "probe-hot-detach-fixed"
 
@@ -93,7 +133,7 @@ end)
 test(DETACH_FIXED .. " has a start script that logs getDrawArgumentValue(81) and life", function()
 	local dir = mission_src(DETACH_FIXED)
 	local m = load_global(dir .. "/mission", "mission")
-	local scripts = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))
+	local scripts = start_scripts(m)
 	assert(#scripts == 1, #scripts .. " start scripts")
 	local s = scripts[1]
 	assert(s:find("getDrawArgumentValue(81)", 1, true), "script does not name getDrawArgumentValue(81)")
@@ -106,7 +146,7 @@ end)
 test(DETACH_FIXED .. "'s start script logs each second, with and without the unit", function()
 	local dir = mission_src(DETACH_FIXED)
 	local m = load_global(dir .. "/mission", "mission")
-	local s = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))[1]
+	local s = start_scripts(m)[1]
 	local chunk = assert(loadstring(s, DETACH_FIXED .. " start script"))
 	-- clock is what timer.getTime() returns: a time apart from the scheduler's
 	-- argument, so the lines show which one the script logs.
@@ -175,7 +215,7 @@ end)
 test(CONTACT_FIXED .. " has a start script that logs inAir and height", function()
 	local dir = mission_src(CONTACT_FIXED)
 	local m = load_global(dir .. "/mission", "mission")
-	local scripts = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))
+	local scripts = start_scripts(m)
 	assert(#scripts == 1, #scripts .. " start scripts")
 	local s = scripts[1]
 	assert(s:find(":inAir()", 1, true), "script does not name inAir")
@@ -188,7 +228,7 @@ end)
 test(CONTACT_FIXED .. "'s start script logs each frame, with and without the unit", function()
 	local dir = mission_src(CONTACT_FIXED)
 	local m = load_global(dir .. "/mission", "mission")
-	local s = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))[1]
+	local s = start_scripts(m)[1]
 	local chunk = assert(loadstring(s, CONTACT_FIXED .. " start script"))
 	-- clock is what timer.getTime() returns: a time apart from the scheduler's
 	-- argument, so the lines and next times show which one the script uses.
@@ -407,7 +447,7 @@ end)
 test(EXPLODE_ALT .. " has a start script that logs ground heights, deaths and life", function()
 	local dir = mission_src(EXPLODE_ALT)
 	local m = load_global(dir .. "/mission", "mission")
-	local scripts = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))
+	local scripts = start_scripts(m)
 	assert(#scripts == 1, #scripts .. " start scripts")
 	local s = scripts[1]
 	assert(s:find("land.getHeight(", 1, true), "script does not name land.getHeight")
@@ -420,7 +460,7 @@ end)
 test(EXPLODE_ALT .. "'s start script logs each zone's ground, each death and each static's life", function()
 	local dir = mission_src(EXPLODE_ALT)
 	local m = load_global(dir .. "/mission", "mission")
-	local s = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))[1]
+	local s = start_scripts(m)[1]
 	local chunk = assert(loadstring(s, EXPLODE_ALT .. " start script"))
 	local zones = {}
 	for _, z in pairs(m.triggers.zones) do

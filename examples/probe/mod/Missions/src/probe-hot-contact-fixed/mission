@@ -48,7 +48,22 @@ mission =
 	["trig"] = 
 	{
 		["actions"] = {
-			[1] = "a_do_script(getValueDictByKey(\"DictKey_ActionText_6\"));",
+			[1] = "a_do_script(\"-- Writes the probe's inAir state and its height above the ground to dcs.log\\\
+-- each time it runs. It asks to run again 1 ms later (a test value), which DCS\\\
+-- can only do at its next scripting tick; how often that is is unverified.\\\
+local function log_air()\\\
+	local t = timer.getTime()\\\
+	local u = Unit.getByName(\\\"Probe Hot Contact Fixed\\\")\\\
+	if u and u:isExist() then\\\
+		local p = u:getPoint()\\\
+		env.info(string.format(\\\"EFMPROBE AIR t=%.3f air=%s agl=%.4f\\\", t, tostring(u:inAir()), p.y - land.getHeight({x = p.x, y = p.z})))\\\
+	else\\\
+		env.info(string.format(\\\"EFMPROBE AIR t=%.3f unit=none\\\", t))\\\
+	end\\\
+	return t + 0.001\\\
+end\\\
+timer.scheduleFunction(log_air, nil, timer.getTime() + 0.001)\\\
+\");",
 		},
 		["events"] = {},
 		["custom"] = {},
@@ -64,7 +79,7 @@ mission =
 			[1] = "if mission.trig.conditions[1]() then mission.trig.actions[1]() end",
 		},
 	}, -- end of ["trig"]
-	["maxDictId"] = 6,
+	["maxDictId"] = 5,
 	["result"] = 
 	{
 		["offline"] = 
@@ -378,7 +393,22 @@ mission =
 			["predicate"] = "triggerStart",
 			["actions"] =
 			{
-				[1] = { ["predicate"] = "a_do_script", ["text"] = "DictKey_ActionText_6", ["KeyDict_text"] = "DictKey_ActionText_6", },
+				[1] = { ["predicate"] = "a_do_script", ["text"] = "-- Writes the probe's inAir state and its height above the ground to dcs.log\
+-- each time it runs. It asks to run again 1 ms later (a test value), which DCS\
+-- can only do at its next scripting tick; how often that is is unverified.\
+local function log_air()\
+	local t = timer.getTime()\
+	local u = Unit.getByName(\"Probe Hot Contact Fixed\")\
+	if u and u:isExist() then\
+		local p = u:getPoint()\
+		env.info(string.format(\"EFMPROBE AIR t=%.3f air=%s agl=%.4f\", t, tostring(u:inAir()), p.y - land.getHeight({x = p.x, y = p.z})))\
+	else\
+		env.info(string.format(\"EFMPROBE AIR t=%.3f unit=none\", t))\
+	end\
+	return t + 0.001\
+end\
+timer.scheduleFunction(log_air, nil, timer.getTime() + 0.001)\
+", },
 			},
 		},
 	},
