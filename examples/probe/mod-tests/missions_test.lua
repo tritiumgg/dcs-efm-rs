@@ -182,20 +182,30 @@ test(DETACH_FIXED .. "'s start script logs each second, with and without the uni
 	assert(logs[3] == "EFMPROBE TAIL t=3.875 unit=none", "line with no unit found: " .. tostring(logs[3]))
 end)
 
--- Checks that a mission's .miz holds the dictionary of its src folder.
-local function assert_miz_dictionary(n)
-	local p = assert(io.popen("unzip -p " .. shell_quote(MOD_DIR .. "/Missions/" .. n .. ".miz") .. " l10n/DEFAULT/dictionary"))
-	local packed = p:read("*a")
-	p:close()
-	local f = assert(io.open(mission_src(n) .. "/l10n/DEFAULT/dictionary", "rb"))
-	local src = f:read("*a")
-	f:close()
-	assert(packed == src, n .. ".miz's dictionary differs from src")
+-- Checks that a mission's .miz holds the mission and dictionary files of its src
+-- folder.
+local function assert_miz_matches_src(n)
+	for _, entry in ipairs({"mission", "l10n/DEFAULT/dictionary"}) do
+		local p = assert(io.popen("unzip -p " .. shell_quote(MOD_DIR .. "/Missions/" .. n .. ".miz") .. " " .. entry))
+		local packed = p:read("*a")
+		p:close()
+		local f = assert(io.open(mission_src(n) .. "/" .. entry, "rb"))
+		local src = f:read("*a")
+		f:close()
+		assert(packed == src, n .. ".miz's " .. entry .. " differs from src")
+	end
 end
 
-test(DETACH_FIXED .. ".miz holds the src dictionary", function()
-	assert_miz_dictionary(DETACH_FIXED)
-end)
+do
+	local p = assert(io.popen("find " .. shell_quote(MOD_DIR .. "/Missions/src") .. " -mindepth 1 -maxdepth 1 -type d"))
+	for dir in p:lines() do
+		local n = dir:match("[^/]*$")
+		test(n .. ".miz holds the src mission and dictionary", function()
+			assert_miz_matches_src(n)
+		end)
+	end
+	p:close()
+end
 
 test("probe-hot-detach stays on efm-probe-detach with no start script", function()
 	local m = load_global(mission_src("probe-hot-detach") .. "/mission", "mission")
@@ -274,10 +284,6 @@ test(CONTACT_FIXED .. "'s start script logs each frame, with and without the uni
 	assert(logs[4] == "EFMPROBE AIR t=3.875 unit=none", "line with no unit found: " .. tostring(logs[4]))
 end)
 
-test(CONTACT_FIXED .. ".miz holds the src dictionary", function()
-	assert_miz_dictionary(CONTACT_FIXED)
-end)
-
 test("probe-hot-contact stays on efm-probe with no start script", function()
 	local m = load_global(mission_src("probe-hot-contact") .. "/mission", "mission")
 	assert(only_unit(m).type == "efm-probe", "type " .. tostring(only_unit(m).type))
@@ -333,10 +339,6 @@ end)
 test(REFUEL_HALF .. " has no trigger", function()
 	local m = load_global(mission_src(REFUEL_HALF) .. "/mission", "mission")
 	assert(next(m.trigrules) == nil and next(m.trig.funcStartup) == nil and next(m.trig.func) == nil, REFUEL_HALF .. " has a trigger")
-end)
-
-test(REFUEL_HALF .. ".miz holds the src dictionary", function()
-	assert_miz_dictionary(REFUEL_HALF)
 end)
 
 test("probe-cold-refuel stays on efm-probe with 50 kg of fuel", function()
@@ -519,10 +521,6 @@ test(EXPLODE_ALT .. "'s start script logs each zone's ground, each death and eac
 	assert(logs[5] == "EFMPROBE BOOM t=15.000 static=Static A life=3", "life line " .. tostring(logs[5]))
 	assert(logs[6] == "EFMPROBE BOOM t=15.000 static=Static B life=none", "life line of a missing static " .. tostring(logs[6]))
 	assert(#logs == 6, #logs .. " lines")
-end)
-
-test(EXPLODE_ALT .. ".miz holds the src dictionary", function()
-	assert_miz_dictionary(EXPLODE_ALT)
 end)
 
 test("t6-probe-hot stays without triggers, zones or statics", function()
