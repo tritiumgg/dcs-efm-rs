@@ -112,7 +112,22 @@ pub trait Efm: Sized + Send + 'static {
     /// `ed_fm_suspension_feedback`.
     fn suspension(&mut self, _post: i32, _f: &PostFeedback) {}
 
-    /// `ed_fm_on_damage`.
+    /// `ed_fm_on_damage`: DCS's damage to one element of the airframe.
+    ///
+    /// `element` is a DCS damage cell id (`damage_cells` in DCS's
+    /// `Scripts/Aircrafts/_Common/Damage.lua`, read from ED's files) \[unverified\],
+    /// not an index the mod defines. DCS 2.9.34 sent ids 3-82, all below 136, in bursts of 14-16 calls in one frame,
+    /// on the main thread, among them cells the mod's `Damage` table does not list;
+    /// it may send a cell twice in one frame \[seen in DCS\].
+    ///
+    /// `integrity` arrives with fractions, always a multiple of 1/160 in the trace.
+    /// For the cells the mod's `Damage` table lists it stayed in 0..=1, never rose,
+    /// and ended at 0; for the other cells it ran from 0 to 7, and some rose above 1
+    /// between hits, so 1 = intact and 0 = destroyed fits only the listed cells
+    /// \[seen in DCS\] (`fixtures/dcs/damage.log`, a probe tipped about 0.7 rad in
+    /// bank). What a value above 1 means is \[unverified\]. The call that destroys the
+    /// aircraft comes in the frame of its `ed_fm_release`, with no `ed_fm_simulate`
+    /// after it \[seen in DCS\].
     fn damage(&mut self, _element: i32, _integrity: f64) {}
 
     /// `ed_fm_repair`.

@@ -1,0 +1,134 @@
+//! What DCS 2.9.34 passes an EFM through `ed_fm_on_damage` when explosions hit
+//! the aircraft: `fixtures/dcs/damage.log`, a `probe-hot-damage` spawn of the
+//! probe, cut to the frames around each frame with `ed_fm_on_damage` calls.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use dcs_efm::Export;
+use dcs_efm::replay::{Call, Line, Value, parse};
+
+fn calls(name: &str) -> Vec<Call> {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/dcs")
+        .join(name);
+    let log = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    parse(&log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::Call(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `(frame, element, element_integrity_factor)` of each `ed_fm_on_damage` call.
+fn damage(calls: &[Call]) -> Vec<(u64, i32, f64)> {
+    calls
+        .iter()
+        .filter(|c| c.export == Export::OnDamage)
+        .map(|c| {
+            (
+                c.frame,
+                c.arg("element").and_then(Value::i32).unwrap(),
+                c.arg("element_integrity_factor")
+                    .and_then(Value::f64)
+                    .unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn dcs_sends_damage_as_element_and_factor_in_three_frames() {
+    let all = calls("damage.log");
+    let d = damage(&all);
+    assert_eq!(d.len(), 44);
+
+    // Three frames, 366 and 367 frames apart (2.2 s at dt 0.006), all on the main
+    // thread. Which of the mission's explosions each frame answers is not in the log.
+    let mut per_frame: BTreeMap<u64, usize> = BTreeMap::new();
+    for &(f, _, _) in &d {
+        *per_frame.entry(f).or_default() += 1;
+    }
+    assert_eq!(
+        per_frame.into_iter().collect::<Vec<_>>(),
+        [(51572, 14), (51938, 16), (52305, 14)]
+    );
+    assert!(
+        all.iter()
+            .filter(|c| c.export == Export::OnDamage)
+            .all(|c| c.thread == 1)
+    );
+
+    // The elements: DCS's cell ids, all below 136. Some are not in the probe's
+    // `Damage` table (4, 5, 10, 12, 45, 46, 56, 57, 82), and some cells of the
+    // table never came (0, 65, 83, 84, 85).
+    let elements: BTreeSet<i32> = d.iter().map(|&(_, e, _)| e).collect();
+    assert_eq!(
+        elements.into_iter().collect::<Vec<_>>(),
+        [3, 4, 5, 9, 10, 11, 12, 45, 46, 55, 56, 57, 63, 82]
+    );
+
+    // The factor runs from 0 to 7, with fractions and values above 1. Each value
+    // is a `float` widened to `double`.
+    let (lo, hi) = d.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &(_, _, v)| {
+        (lo.min(v), hi.max(v))
+    });
+    assert_eq!((lo, hi), (0.0, 7.0));
+    assert!(d.iter().any(|&(_, _, v)| v.fract() != 0.0));
+    assert!(d.iter().any(|&(_, _, v)| v > 1.0));
+    assert!(d.iter().all(|&(_, _, v)| f64::from(v as f32) == v));
+
+    // Every value is a multiple of 1/160, to `float` precision.
+    assert!(d.iter().all(|&(_, _, v)| {
+        let n = v * 160.0;
+        (n - n.round()).abs() < 1e-4
+    }));
+
+    // The cells of the probe's `Damage` table (3, 9, 11, 55, 63) stay in 0..=1,
+    // never rise, and end at 0. Some of the other elements rise above 1.
+    let table = [3, 9, 11, 55, 63];
+    assert!(
+        d.iter()
+            .filter(|(_, e, _)| table.contains(e))
+            .all(|&(_, _, v)| (0.0..=1.0).contains(&v))
+    );
+    for e in table {
+        let v: Vec<f64> = d.iter().filter(|x| x.1 == e).map(|x| x.2).collect();
+        assert!(v.windows(2).all(|w| w[1] <= w[0]), "{e}: {v:?}");
+        assert_eq!(*v.last().unwrap(), 0.0, "{e}");
+    }
+    assert!(
+        d.iter()
+            .filter(|(_, e, _)| !table.contains(e))
+            .any(|&(_, _, v)| v > 1.0)
+    );
+
+    // Outside the table, a factor can rise between frames: element 10 goes from
+    // 2.6 to 6.925 to 7 (the only one to reach 7), element 45 from 2.6 to 4.075 to
+    // 0.5625. A cell can arrive twice in one frame with the same value.
+    // Rounded to 1e-6: the values are not the nearest `float` to these decimals.
+    let of = |e: i32| -> Vec<f64> {
+        d.iter()
+            .filter(|&&(_, el, _)| el == e)
+            .map(|&(_, _, v)| (v * 1e6).round() / 1e6)
+            .collect()
+    };
+    assert_eq!(of(10), [2.6, 6.925, 7.0]);
+    assert_eq!(of(45), [2.6, 4.075, 0.5625]);
+    assert_eq!(of(63), [0.48125, 0.0, 0.0]);
+
+    // The third frame destroyed the probe: DCS called `ed_fm_release` in that
+    // frame, with no `ed_fm_simulate` after the last damage call.
+    let last = all
+        .iter()
+        .rposition(|c| c.export == Export::OnDamage)
+        .unwrap();
+    assert_eq!(
+        all[last + 1..].iter().map(|c| c.export).collect::<Vec<_>>(),
+        [Export::Release]
+    );
+    assert_eq!(all[last + 1].frame, 52305);
+}
