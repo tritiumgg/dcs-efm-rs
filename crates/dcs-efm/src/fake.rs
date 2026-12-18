@@ -69,8 +69,12 @@ impl DcsSnapshot {
     /// landing, `hot-steps.log`), in an air start that falls to the ground
     /// (`air-contact.log`), and tipped about 0.7 rad in bank at rest, in a touchdown
     /// and under damage (`posts.log`, `damage.log`) [seen in DCS 2.9.33.31054 and
-    /// 2.9.34.31370: every fixture in `fixtures/dcs/`]. The probe's shape has no
-    /// wheel cells; what DCS reports for posts that do touch is \[unverified\].
+    /// 2.9.34.31370: every fixture in `fixtures/dcs/` of the probe on DCS's
+    /// `uh-60a` shape, whose collision shell has no wheel cells]. On the `MI-24W`
+    /// shape, whose shell has them, the probe parked level reported a load on its
+    /// nose post only, about a third of its weight, and zeros on the two main posts
+    /// [seen in DCS 2.9.34.31370: `refuel-stop.log`]; what carries the rest of the
+    /// weight is \[unverified\].
     pub const AT_REST: Self = Self {
         surface: (0.0, 0.0, 1, [0.0, 1.0, 0.0]),
         mass: (1000.0, [0.0, 0.0, 0.0], [1000.0, 2000.0, 3000.0]),

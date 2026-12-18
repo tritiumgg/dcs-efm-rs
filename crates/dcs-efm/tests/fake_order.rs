@@ -828,18 +828,27 @@ fn at_rest_posts_report_what_dcs_reports_at_rest() {
     ];
     assert!(DcsSnapshot::AT_REST.posts.iter().all(|p| p == rest));
 
-    // Every post report in every fixture, among them: level rests in
-    // `hot-lift.log` (frames 2120-2267) and `hot-steps.log`; an air start that
-    // falls to the ground (`air-contact.log`); a touchdown, its bounces and a rest
-    // of the tipped probe (`posts.log`, frames 39,840-40,650); damage bursts
-    // (`damage.log`).
+    // Every post report in every fixture of the probe on DCS's `uh-60a` shape,
+    // whose collision shell has no wheel cells (`UH60A_FIXTURES`), among
+    // them: level rests in `hot-lift.log` (frames 2120-2267) and `hot-steps.log`;
+    // an air start that falls to the ground (`air-contact.log`); a touchdown, its
+    // bounces and a rest of the tipped probe (`posts.log`, frames 39,840-40,650);
+    // damage bursts (`damage.log`).
     let mut names: Vec<String> = std::fs::read_dir(FIXTURES)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .filter(|n| n.ends_with(".log"))
         .collect();
     names.sort();
-    assert!(names.len() >= 16, "{names:?}");
+    // Each fixture is classified by the shape the probe flew.
+    for n in &names {
+        assert!(
+            UH60A_FIXTURES.contains(&n.as_str()) || MI24W_FIXTURES.contains(&n.as_str()),
+            "{n}: add it to UH60A_FIXTURES or MI24W_FIXTURES"
+        );
+    }
+    names.retain(|n| UH60A_FIXTURES.contains(&n.as_str()));
+    assert_eq!(names.len(), UH60A_FIXTURES.len(), "{names:?}");
     let mut n = 0;
     for name in &names {
         let p = posts(name);
@@ -851,6 +860,58 @@ fn at_rest_posts_report_what_dcs_reports_at_rest() {
     }
     assert!(n >= 7_000, "{n}");
     assert!(posts("posts.log").iter().any(|p| p.0 >= 40_640));
+}
+
+/// The fixtures of the probe on DCS's `uh-60a` shape, whose collision shell has no
+/// wheel cells.
+const UH60A_FIXTURES: [&str; 20] = [
+    "air-contact.log",
+    "air-wind.log",
+    "air.log",
+    "axis-commands.log",
+    "cockpit.log",
+    "cold.log",
+    "damage.log",
+    "device-axes.log",
+    "device-forward.log",
+    "device-push.log",
+    "device-spawn.log",
+    "draw.log",
+    "hot-lift.log",
+    "hot-steps.log",
+    "hot.log",
+    "key-commands.log",
+    "posts.log",
+    "refuel.log",
+    "replay-flight.log",
+    "replay-track.log",
+];
+
+/// The fixtures of the probe on DCS's `MI-24W` shape, whose collision shell has
+/// the wheel cells its posts name.
+const MI24W_FIXTURES: [&str; 1] = ["refuel-stop.log"];
+
+#[test]
+fn on_the_mi_24w_shape_only_the_nose_post_reports_a_load() {
+    // Parked level, engines off: in the first frame after the spawn frame (3,001)
+    // every post reports all nine values 0. The nose post (post 0) then takes a
+    // spawn transient (about 100 kN at frame 3,002, falling to 0 by 3,012, in the
+    // raw log) and settles by about frame 3,800; in every kept frame from 4,946 it
+    // carries about a third of the 1000 kg weight. Posts 1 and 2 report all nine
+    // values 0 in every kept frame. What carries the rest of the weight is not in
+    // the log.
+    let p = posts("refuel-stop.log");
+    assert_eq!(p.len(), 3 * 19);
+    assert_eq!(p[0].0, 3001);
+    for (frame, idx, v) in &p {
+        if *idx == 0 && *frame > 3001 {
+            assert_eq!(v[1], 3285.7447083930397, "frame {frame}");
+            assert_eq!(&v[3..5], [2.4152888153663787, -1.2502498865058311]);
+            assert_eq!(&v[6..], [0.0, 0.17292872536269932, 0.0]);
+        } else {
+            assert_eq!(*v, [0.0; 9], "frame {frame}, post {idx}");
+        }
+    }
 }
 
 /// Each draw call's entries that differ from the array the call before left, as the
