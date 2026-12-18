@@ -56,6 +56,11 @@ use crate::sink::{BUFFER_BYTES, Sink};
 /// The probe's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The internal fuel that arms the half-report fuel mode, kg. Test value, more than
+/// [`lift::ARM_TOLERANCE_KG`] from every other marker fuel and the 50 kg refuel
+/// missions.
+pub const REFUEL_HALF_FUEL_KG: f64 = 60.0;
+
 /// Frames after each `ed_fm_configure` in which every call is written, unless the
 /// start call sets another window ([`lift::Lift::log_frames`]).
 pub const FULL_FRAMES: u64 = 3_000;
@@ -266,11 +271,14 @@ fn written(e: Export, frame: u64, count: bool) -> bool {
 /// The probe's flight model: neutral answers (zero loads, no mass change, every
 /// parameter 0, no balance) unless the [`lift`] mode is armed; then only the loads
 /// change. It reports its internal fuel: the mission's fuel plus every amount
-/// refueled. The [`draw`] marker mode writes the draw arguments. Each instance keeps
-/// its own lift and draw state.
+/// refueled, or plus half of each amount when the start call finds
+/// [`REFUEL_HALF_FUEL_KG`]. The [`draw`] marker mode writes the draw arguments.
+/// Each instance keeps its own lift, fuel and draw state.
 pub struct Probe {
     lift: Lift,
     fuel: f64,
+    /// Whether the start call armed the half-report fuel mode.
+    half: bool,
     /// A `RefCell` because DCS's draw calls reach the probe through `&self`.
     draw: RefCell<Draw>,
 }
@@ -317,6 +325,7 @@ impl Efm for Probe {
         Probe {
             lift: Lift::NEUTRAL,
             fuel: f64::NAN,
+            half: false,
             draw: RefCell::new(Draw::new()),
         }
     }
@@ -332,15 +341,17 @@ impl Efm for Probe {
         if self.fuel.is_nan() { 0.0 } else { self.fuel }
     }
 
-    /// Adds `kg` to the reported fuel. The lift and draw modes keep what the start
-    /// call armed.
+    /// Adds `kg` to the reported fuel, or half of `kg` in the half-report mode. The
+    /// lift and draw modes keep what the start call armed.
     fn refuel_add(&mut self, kg: f64) {
-        self.fuel = self.internal_fuel() + kg;
+        let added = if self.half { 0.5 * kg } else { kg };
+        self.fuel = self.internal_fuel() + added;
     }
 
     fn start(&mut self, kind: StartKind) {
         self.lift.start(kind);
         self.draw.get_mut().start(self.fuel);
+        self.half = (self.fuel - REFUEL_HALF_FUEL_KG).abs() <= lift::ARM_TOLERANCE_KG;
         COUNTERS
             .window
             .store(self.lift.log_frames(), Ordering::Relaxed);

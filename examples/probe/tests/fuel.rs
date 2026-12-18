@@ -1,13 +1,16 @@
 //! The probe reports its internal fuel: the mission's fuel plus every refueled
-//! amount.
+//! amount, or plus half of each in the half-report mode.
 
 use std::ffi::CString;
+use std::sync::{Mutex, PoisonError};
 
 use dcs_efm::fake::{DcsSnapshot, FakeDcs, SPAWN_DT};
 use dcs_efm::{Host, StartKind};
-use efm_probe::Probe;
+use efm_probe::{Probe, REFUEL_HALF_FUEL_KG};
 
 static HOST: Host<Probe> = Host::new();
+/// The tests share [`HOST`], so they run one at a time.
+static LOCK: Mutex<()> = Mutex::new(());
 
 /// Mission fuel, kg. Test value.
 const MISSION_FUEL: f64 = 50.0;
@@ -17,6 +20,7 @@ const STEP: f64 = 2.0;
 
 #[test]
 fn internal_fuel_is_the_mission_fuel_plus_every_refuel() {
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let root = std::env::temp_dir().join(format!("efm-probe-fuel-{}", std::process::id()));
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
     std::fs::create_dir_all(&install).unwrap();
@@ -53,5 +57,31 @@ fn internal_fuel_is_the_mission_fuel_plus_every_refuel() {
     h.ed_fm_refueling_add_fuel(STEP);
     assert_eq!(h.ed_fm_get_internal_fuel(), STEP);
     h.ed_fm_release();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn half_report_fuel_adds_half_of_each_refuel() {
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let root = std::env::temp_dir().join(format!("efm-probe-fuel-half-{}", std::process::id()));
+    let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
+    std::fs::create_dir_all(&install).unwrap();
+    let install_c = CString::new(install.to_str().unwrap()).unwrap();
+    let snap = DcsSnapshot::AT_REST;
+
+    // (mission fuel, reported fuel after two refuels)
+    for (fuel, after) in [(REFUEL_HALF_FUEL_KG, 62.0), (MISSION_FUEL, 54.0)] {
+        let mut dcs = FakeDcs::new(&HOST);
+        dcs.spawn(&install_c, StartKind::Cold, &snap, fuel);
+        dcs.frame(&snap, SPAWN_DT);
+        let h = dcs.host();
+        assert_eq!(h.ed_fm_get_internal_fuel(), fuel);
+        for _ in 0..2 {
+            h.ed_fm_refueling_add_fuel(STEP);
+            dcs.frame(&snap, SPAWN_DT);
+        }
+        assert_eq!(h.ed_fm_get_internal_fuel(), after, "mission fuel {fuel}");
+        dcs.release();
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
