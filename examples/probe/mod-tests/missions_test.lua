@@ -243,3 +243,64 @@ test("probe-hot-contact stays on efm-probe with no start script", function()
 	assert(only_unit(m).type == "efm-probe", "type " .. tostring(only_unit(m).type))
 	assert(next(m.trig.funcStartup) == nil, "probe-hot-contact has a start trigger")
 end)
+
+local REFUEL_HALF = "probe-cold-refuel-half"
+
+-- The value of REFUEL_HALF_FUEL_KG in the probe's lib.rs, read from the source,
+-- so the mission's fuel cannot drift from the constant that arms the half-report
+-- mode.
+local function refuel_half_fuel_kg()
+	local f = assert(io.open(MOD_DIR .. "/../src/lib.rs", "rb"))
+	local src = f:read("*a")
+	f:close()
+	local v = src:match("pub const REFUEL_HALF_FUEL_KG: f64 = ([%d%.]+);")
+	return assert(tonumber(v), "lib.rs defines no REFUEL_HALF_FUEL_KG")
+end
+
+-- The warehouse entry of an airdrome.
+local function airdrome_warehouse(n, id)
+	local w = load_global(mission_src(n) .. "/warehouses", "warehouses")
+	return assert(w.airports[id], n .. " has no warehouse for airdrome " .. tostring(id))
+end
+
+test(REFUEL_HALF .. " flies efm-probe-fixed with REFUEL_HALF_FUEL_KG of fuel", function()
+	local u = only_unit(load_global(mission_src(REFUEL_HALF) .. "/mission", "mission"))
+	assert(u.type == "efm-probe-fixed", "type " .. tostring(u.type))
+	local kg = refuel_half_fuel_kg()
+	assert(kg == 60, "REFUEL_HALF_FUEL_KG " .. kg) -- 60 kg, a test value
+	assert(u.payload.fuel == kg, "fuel " .. tostring(u.payload.fuel))
+end)
+
+test(REFUEL_HALF .. " starts cold on probe-cold-refuel's parking spot", function()
+	local m = load_global(mission_src(REFUEL_HALF) .. "/mission", "mission")
+	local c = load_global(mission_src("probe-cold-refuel") .. "/mission", "mission")
+	local u, cu = only_unit(m), only_unit(c)
+	for _, k in ipairs({"parking", "parking_id", "x", "y", "heading"}) do
+		assert(u[k] == cu[k], "unit " .. k .. " " .. tostring(u[k]))
+	end
+	local g = m.coalition.blue.country[1].helicopter.group[1]
+	local cg = c.coalition.blue.country[1].helicopter.group[1]
+	local p, cp = g.route.points[1], cg.route.points[1]
+	assert(p.type == "TakeOffParking", "point type " .. tostring(p.type))
+	for _, k in ipairs({"type", "action", "airdromeId", "x", "y"}) do
+		assert(p[k] == cp[k], "point " .. k .. " " .. tostring(p[k]))
+	end
+	assert(m.theatre == c.theatre, "theatre " .. tostring(m.theatre))
+	local w, cw = airdrome_warehouse(REFUEL_HALF, p.airdromeId), airdrome_warehouse("probe-cold-refuel", cp.airdromeId)
+	assert(w.coalition == cw.coalition, "warehouse coalition " .. tostring(w.coalition))
+end)
+
+test(REFUEL_HALF .. " has no trigger", function()
+	local m = load_global(mission_src(REFUEL_HALF) .. "/mission", "mission")
+	assert(next(m.trigrules) == nil and next(m.trig.funcStartup) == nil and next(m.trig.func) == nil, REFUEL_HALF .. " has a trigger")
+end)
+
+test(REFUEL_HALF .. ".miz holds the src dictionary", function()
+	assert_miz_dictionary(REFUEL_HALF)
+end)
+
+test("probe-cold-refuel stays on efm-probe with 50 kg of fuel", function()
+	local u = only_unit(load_global(mission_src("probe-cold-refuel") .. "/mission", "mission"))
+	assert(u.type == "efm-probe", "type " .. tostring(u.type))
+	assert(u.payload.fuel == 50, "fuel " .. tostring(u.payload.fuel))
+end)
