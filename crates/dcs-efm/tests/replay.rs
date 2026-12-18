@@ -200,6 +200,16 @@ fn counts_dropped_panic_and_skipped_lines() {
         "X,1,1,lost=1",
         "P,1,1,ed_fm_simulate",
         "S,1,1",
+        // A `D` line: an export that takes no draw arguments, a repeated or
+        // unsorted index, an entry without `=`, a bad value, wrong field counts.
+        "D,1,1,ed_fm_simulate,0=0.5",
+        "D,1,1,ed_fm_set_draw_args_v2,3=0.5;3=0.25",
+        "D,1,1,ed_fm_set_draw_args_v2,5=0.5;3=0.25",
+        "D,1,1,ed_fm_set_draw_args_v2,3",
+        "D,1,1,ed_fm_set_draw_args_v2,3=x",
+        "D,1,1,ed_fm_set_draw_args_v2,-1=0.5",
+        "D,1,1,ed_fm_set_draw_args_v2",
+        "D,1,1,ed_fm_set_draw_args_v2,3=0.5,4=0.5",
         "Q,1",
         "",
     ] {

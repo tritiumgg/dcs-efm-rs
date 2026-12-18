@@ -12,7 +12,13 @@
 //! X,<t_ns>,<frame>,dropped=<n>
 //! P,<t_ns>,<frame>,<export>,panics=<n>
 //! S,<t_ns>,<frame>,skipped=<n>
+//! D,<t_ns>,<frame>,<export>,<index>=<value>;<index>=<value>;...
 //! ```
+//!
+//! A `D` line lists the entries of a draw-argument array that differ on entry from
+//! what the probe left there after its previous call to that export; the first call
+//! lists every nonzero entry. It is parsed into [`Line::DrawArgs`], and
+//! [`replay`] skips it.
 //!
 //! An `E` line names a schema: an export without its `ed_fm_` prefix and its input
 //! and output names. A `C` line gives the schema's number and one value per name.
@@ -238,6 +244,19 @@ pub enum Line {
         /// Calls not written.
         skipped: u64,
     },
+    /// `D`: draw-argument entries that differ on entry from what the probe left there
+    /// after its previous call to that export; the first call lists every nonzero
+    /// entry.
+    DrawArgs {
+        /// Nanoseconds since the first call.
+        t_ns: u64,
+        /// Frame number.
+        frame: u64,
+        /// The draw-argument export.
+        export: Export,
+        /// `(index, value)` pairs, in increasing index order.
+        entries: Vec<(usize, f32)>,
+    },
 }
 
 /// Undoes the text escapes. `~` and `*` alone are a null and a non-null pointer.
@@ -338,6 +357,42 @@ fn schema(f: &[&str]) -> Result<Schema, String> {
             .iter()
             .map(|n| name(n))
             .collect::<Result<_, _>>()?,
+    })
+}
+
+/// Parses a `D` line's fields.
+fn draw(f: &[&str]) -> Result<Line, String> {
+    exact::<5>(f, "D")?;
+    let export = export(f[3])?;
+    if !matches!(
+        export,
+        Export::SetDrawArgs
+            | Export::SetDrawArgsV2
+            | Export::SetFc3CockpitDrawArgs
+            | Export::SetFc3CockpitDrawArgsV2
+    ) {
+        return Err(format!("{} takes no draw arguments", export.name()));
+    }
+    let entries: Vec<(usize, f32)> = if f[4].is_empty() {
+        Vec::new()
+    } else {
+        f[4].split(';')
+            .map(|e| {
+                let (i, v) = e
+                    .split_once('=')
+                    .ok_or_else(|| format!("expected index=value, got {e:?}"))?;
+                Ok((int(i, "index")?, int(v, "value")?))
+            })
+            .collect::<Result<_, String>>()?
+    };
+    if entries.windows(2).any(|w| w[0].0 >= w[1].0) {
+        return Err("D line indexes are not in increasing order".into());
+    }
+    Ok(Line::DrawArgs {
+        t_ns: int(f[1], "t_ns")?,
+        frame: int(f[2], "frame")?,
+        export,
+        entries,
     })
 }
 
@@ -478,6 +533,7 @@ pub fn parse_line(line: &str) -> Result<Line, String> {
                 skipped: int(named(f[3], "skipped")?, "skipped")?,
             })
         }
+        "D" => draw(&f),
         k => Err(format!("unknown line kind {k:?}")),
     }
 }

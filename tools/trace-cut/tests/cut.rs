@@ -9,7 +9,7 @@ use dcs_efm::fake::{DcsSnapshot, FakeDcs};
 use dcs_efm::replay::{self, Line};
 use dcs_efm::{CallRecord, DcsConfig, Efm, Export, Host, StartKind};
 use efm_probe::format::{self, Header, Schemas, Stamp};
-use trace_cut::{Error, Options, cut};
+use trace_cut::{Error, Options, cut, parse_ranges};
 
 /// What a logging host has written, its frame counter, and the schemas its log has
 /// defined.
@@ -513,4 +513,63 @@ fn a_spawn_cut_keeps_each_schema_number_it_needs_and_no_other() {
     // A whole-log cut keeps both numbers of every export, as every `E` line.
     let c = cut(&log, &Options::default()).unwrap();
     assert_eq!(schema_numbers(c.text.lines()), schema_numbers(log.lines()));
+}
+
+#[test]
+fn a_draw_line_is_kept_only_in_a_kept_frame() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let log = original_log();
+    let rows = rows(&log);
+    let s = rows
+        .iter()
+        .find_map(|&(_, c)| match c {
+            Some((frame, "ed_fm_configure")) => Some(frame),
+            _ => None,
+        })
+        .unwrap();
+    // Frame 1 of the first spawn lies in the configure window; frame 12 lies outside
+    // it and holds no command.
+    let (kept_frame, dropped_frame) = (s + 1, s + 12);
+    let draw = |frame: u64| {
+        let mut l = String::new();
+        format::write_draw(&mut l, 1, frame, "ed_fm_set_draw_args_v2", [(3, 0.25)]).unwrap();
+        l
+    };
+    // Each `D` line goes after its frame's `ed_fm_set_draw_args_v2` line.
+    let mut with_draws = String::new();
+    for &(raw, c) in &rows {
+        with_draws.push_str(raw);
+        with_draws.push('\n');
+        if let Some((f, "ed_fm_set_draw_args_v2")) = c
+            && (f == kept_frame || f == dropped_frame)
+        {
+            with_draws.push_str(&draw(f));
+        }
+    }
+    let (kept_line, dropped_line) = (draw(kept_frame), draw(dropped_frame));
+    assert!(with_draws.contains(&kept_line) && with_draws.contains(&dropped_line));
+    let opts = Options {
+        frames: KEEP,
+        ..Options::default()
+    };
+    let c = cut(&with_draws, &opts).unwrap();
+    assert!(c.text.contains(&kept_line), "{kept_line}");
+    assert!(!c.text.contains(&dropped_line), "{dropped_line}");
+    // The `D` lines change nothing else.
+    let plain = cut(&log, &opts).unwrap();
+    assert_eq!(c.text.replace(&kept_line, ""), plain.text);
+    // A cut with `D` lines replays.
+    REPLAYED.lock().unwrap().restart();
+    let n = dcs_efm::replay::replay(&REPLAY_HOST, &c.text).unwrap();
+    assert_eq!(n, calls(&c.text).len());
+
+    // A range keeps the `D` line of a frame outside the configure window.
+    let opts = Options {
+        frames: KEEP,
+        ranges: parse_ranges(&dropped_frame.to_string()).unwrap(),
+        ..Options::default()
+    };
+    let c = cut(&with_draws, &opts).unwrap();
+    assert!(c.text.contains(&kept_line), "{kept_line}");
+    assert!(c.text.contains(&dropped_line), "{dropped_line}");
 }

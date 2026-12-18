@@ -6,11 +6,14 @@
 //! - every `H`, `E`, `K`, `X`, `S` and `P` line;
 //! - the `C` line of every call to an export in the probe's `ALWAYS` list;
 //! - every `C` line of the first [`Options::frames`] frames after each
-//!   `ed_fm_configure`, counting the configure's own frame;
-//! - every `C` line of each frame that holds an `ed_fm_set_command` call.
+//!   `ed_fm_configure`, counting the configure's own frame (the configure-window
+//!   rule);
+//! - every `C` line of each frame that holds an `ed_fm_set_command` call (the
+//!   command-frame rule);
+//! - every `D` line of a frame that the configure-window or command-frame rule keeps.
 //!
-//! With [`Options::ranges`], the last two rules change: every `C` line of each frame
-//! in a range is kept, and an `ed_fm_set_command` line outside the ranges and the
+//! With [`Options::ranges`], the command-frame rule changes: every `C` and `D` line
+//! of each frame in a range is kept, and an `ed_fm_set_command` line outside the ranges and the
 //! configure windows is dropped, with the rest of its frame. This cuts a log where a
 //! device sends commands in every frame down to the frames of interest.
 //!
@@ -25,7 +28,7 @@
 //! example after the probe writes its schemas again following a failed file write;
 //! the cut keeps the `E` line of each number it needs.
 //!
-//! It drops every other `C` line. A frame is the `C` lines that carry one frame
+//! It drops every other `C` and `D` line. A frame is the `C` lines that carry one frame
 //! number; its `ed_fm_simulate` ends it.
 //!
 //! The probe ends every line with `\n`. A last line without one is a partial write,
@@ -239,6 +242,7 @@ pub fn cut(log: &str, opts: &Options) -> Result<Cut, Error> {
         .iter()
         .filter(|(_, l)| match l {
             Line::Call(c) => always(c.export) || in_window(c.frame) || commands.contains(&c.frame),
+            Line::DrawArgs { frame, .. } => in_window(*frame) || commands.contains(frame),
             _ => true,
         })
         .map(|&(raw, _)| raw)

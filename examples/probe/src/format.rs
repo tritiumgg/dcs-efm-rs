@@ -10,6 +10,7 @@
 //! X,<t_ns>,<frame>,dropped=<n>
 //! P,<t_ns>,<frame>,<export>,panics=<n>
 //! S,<t_ns>,<frame>,skipped=<n>
+//! D,<t_ns>,<frame>,<export>,<index>=<value>;<index>=<value>;...
 //! ```
 //!
 //! - `H`: written at each `ed_fm_configure`, before that call's `C` line. `pre_init`
@@ -44,9 +45,14 @@
 //! - `P`: a panic the binding caught in that export; `panics` counts them since load.
 //! - `S`: sampled calls not written in the frame that this frame's `ed_fm_simulate`
 //!   ends, because the frame passed the probe's per-frame cap.
+//! - `D`: the entries of a draw-argument array, passed to the draw-argument export
+//!   `export`, that differ on entry from what the probe left there after its previous
+//!   call to that export. The first call lists every nonzero entry. `index` is the
+//!   entry's 0-based index, in increasing order, and `value` its `float`. `t_ns` and
+//!   `frame` are those of the call.
 //!
 //! Every line stands alone apart from a `C` line's schema, so a log keeps parsing
-//! with any of its `C` lines removed, as long as every `E` line stays.
+//! with any of its `C` or `D` lines removed, as long as every `E` line stays.
 //!
 //! Values:
 //!
@@ -59,7 +65,8 @@
 //! | null pointer | `~` |
 //! | non-null pointer, contents not logged | `*` |
 //!
-//! Draw-argument arrays are logged as pointer and size only.
+//! A `C` line logs a draw-argument array as pointer and size only; its entries go in
+//! `D` lines.
 
 use core::fmt::{self, Write};
 
@@ -268,6 +275,25 @@ pub fn write_panic(
     writeln!(w, "P,{t_ns},{frame},{export},panics={panics}")
 }
 
+/// Writes a `D` line: `entries` are `(index, value)` pairs, in increasing index
+/// order. `export` is the draw-argument export's full name.
+pub fn write_draw(
+    w: &mut (impl Write + ?Sized),
+    t_ns: u64,
+    frame: u64,
+    export: &str,
+    entries: impl IntoIterator<Item = (usize, f32)>,
+) -> fmt::Result {
+    write!(w, "D,{t_ns},{frame},{export},")?;
+    for (i, (index, value)) in entries.into_iter().enumerate() {
+        if i > 0 {
+            w.write_char(';')?;
+        }
+        write!(w, "{index}={value:?}")?;
+    }
+    w.write_char('\n')
+}
+
 /// What the `H` line records.
 pub struct Header<'a> {
     /// The probe's version.
@@ -443,6 +469,32 @@ mod tests {
         let many = [("x", Arg::F64(0.0)); MAX_NAMES + 1];
         let big = CallRecord { args: &many, ..rec };
         assert!(sc.write_call(&mut String::new(), st, &big).is_err());
+    }
+
+    #[test]
+    fn draw_line_parses_back_to_its_values() {
+        use dcs_efm::replay::{Line, parse_line};
+        let entries = [(0, 0.25f32), (7, -1.0), (512, f32::MAX), (1023, 1e-7)];
+        for (export, list) in [
+            (Export::SetDrawArgsV2, &entries[..]),
+            (Export::SetFc3CockpitDrawArgsV2, &[][..]),
+        ] {
+            let line = s(|w| write_draw(w, 9, 3, export.name(), list.iter().copied()));
+            assert!(line.ends_with('\n'));
+            assert_eq!(
+                parse_line(line.trim_end_matches('\n')).unwrap(),
+                Line::DrawArgs {
+                    t_ns: 9,
+                    frame: 3,
+                    export,
+                    entries: list.to_vec(),
+                }
+            );
+        }
+        assert_eq!(
+            s(|w| write_draw(w, 9, 3, "ed_fm_set_draw_args_v2", [(2, 0.5), (5, 1.0)])),
+            "D,9,3,ed_fm_set_draw_args_v2,2=0.5;5=1.0\n"
+        );
     }
 
     #[test]
