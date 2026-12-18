@@ -316,3 +316,132 @@ fn scripted_axis_values_reach_the_aircraft_unchanged() {
         assert_eq!(vals, scripted, "id {id}");
     }
 }
+
+// ---- (e) Axis commands with input devices connected ----
+
+/// The `ed_fm_set_command` calls of a fixture: frame, id and value.
+fn commands(name: &str) -> Vec<(u64, i32, f32)> {
+    calls(&fixture(name))
+        .iter()
+        .filter(|c| c.export == Export::SetCommand)
+        .map(|c| {
+            (
+                c.frame,
+                c.arg("command").and_then(replay::Value::i32).unwrap(),
+                c.arg("value").and_then(replay::Value::f32).unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The frame DCS sent `1609 = 1` three times in: the owner left the mission for
+/// DCS's controls screen there and set an invert and a curve on the pitch axis.
+const SHAPING_FRAME: u64 = 32_998;
+
+/// The device commands of `id` after the scripted command at `frame`.
+fn after(cmds: &[(u64, i32, f32)], frame: u64, id: i32) -> Option<(u64, f32)> {
+    let i = cmds
+        .iter()
+        .position(|&(f, i, v)| f == frame && i == id && [0.3125, -0.6875].contains(&v))
+        .unwrap_or_else(|| panic!("no scripted {id} in frame {frame}"));
+    cmds[i + 1..]
+        .iter()
+        .find(|c| c.1 == id)
+        .map(|&(f, _, v)| (f, v))
+}
+
+#[test]
+fn scripted_axis_values_arrive_unchanged_with_devices_and_shaping() {
+    let cmds = commands("device-axes.log");
+    let pauses: Vec<u64> = cmds
+        .iter()
+        .filter(|c| (c.1, c.2) == (1609, 1.0))
+        .map(|c| c.0)
+        .collect();
+    assert_eq!(pauses, [19_356, SHAPING_FRAME, SHAPING_FRAME]);
+
+    // Before the shaping: one pitch hold. After it: the five axes, as sent.
+    let scripted: Vec<(u64, i32, f32)> = cmds
+        .iter()
+        .copied()
+        .filter(|c| [0.3125, -0.6875].contains(&c.2))
+        .collect();
+    let mut want = vec![(20_935, 2001, 0.3125)];
+    for (i, id) in [2001, 2002, 2003, 2004, 2087].into_iter().enumerate() {
+        let f = [34_562, 35_110, 35_675, 36_246, 36_811][i];
+        let g = [34_836, 35_390, 35_961, 36_528, 37_093][i];
+        want.extend([(f, id, 0.3125), (g, id, -0.6875)]);
+    }
+    assert_eq!(scripted, want);
+}
+
+#[test]
+fn the_next_device_value_replaces_a_held_value() {
+    let cmds = commands("device-axes.log");
+    // The pedals send a new value in almost every input poll: the next one
+    // replaces the held value 2-3 frames later.
+    assert_eq!(after(&cmds, 35_675, 2003).unwrap().0, 35_678);
+    assert_eq!(after(&cmds, 35_961, 2003).unwrap().0, 35_963);
+    // A hold lasts until the device next sends that axis. The owner's nudge ended
+    // the first pitch hold. The untouched force-feedback base ended the second
+    // (pitch moved by 3e-5); the owner's moves to the stops ended the roll hold.
+    assert_eq!(after(&cmds, 20_935, 2001).map(|a| a.0), Some(30_477));
+    let (f, v) = after(&cmds, 34_836, 2001).unwrap();
+    assert_eq!((f, v), (36_472, -0.004_180_908));
+    let (f, v) = after(&cmds, 35_390, 2002).unwrap();
+    assert_eq!((f, v), (39_588, -0.023_590_088));
+    // No device is bound to the throttle or the collective: those holds last.
+    assert_eq!(after(&cmds, 36_528, 2004), None);
+    assert_eq!(after(&cmds, 37_093, 2087), None);
+}
+
+#[test]
+fn device_pitch_changes_sign_across_the_shaping_and_forward_arrives_as_plus_one() {
+    let cmds = commands("device-axes.log");
+    let last_before = |id| {
+        cmds.iter()
+            .rfind(|c| c.0 < SHAPING_FRAME && c.1 == id)
+            .unwrap()
+            .2
+    };
+    let first_after = |id| {
+        cmds.iter()
+            .find(|c| c.0 > SHAPING_FRAME && c.1 == id)
+            .unwrap()
+    };
+    // Across the controls screen, roll, not shaped, came back within 2e-4; pitch
+    // came back with the opposite sign and about 1/20 the size. That is what an
+    // invert and a curve give if the stick did not move in pitch then, which the
+    // log cannot show.
+    let (roll0, roll1) = (last_before(2002), first_after(2002).2);
+    assert!((roll0 - roll1).abs() < 2e-4, "roll {roll0} -> {roll1}");
+    let (pitch0, pitch1) = (last_before(2001), first_after(2001).2);
+    assert_eq!((pitch0, pitch1), (0.094_146_73, -0.004_516_601_6));
+
+    // In this fixture, no device pitch value repeats the one before it before the
+    // settings, and many do after them; roll repeats none after them. In the whole
+    // spawn: pitch 14 before and 1,872 after, roll 7 and 7 (raw log).
+    let repeats = |id, after_shaping: bool| {
+        let v: Vec<f32> = cmds
+            .iter()
+            .filter(|c| c.1 == id && (c.0 > SHAPING_FRAME) == after_shaping)
+            .filter(|c| ![0.3125, -0.6875].contains(&c.2))
+            .map(|c| c.2)
+            .collect();
+        v.windows(2).filter(|w| w[0] == w[1]).count()
+    };
+    assert_eq!(repeats(2001, false), 0);
+    assert!(repeats(2001, true) > 50, "{}", repeats(2001, true));
+    assert_eq!(repeats(2002, true), 0);
+
+    // With the invert set, the owner pushed the stick full forward and back: pitch
+    // went to +1 and stayed at or above 0. The sign of forward without the invert
+    // is not shown: no earlier move has a known direction.
+    let fwd: Vec<f32> = commands("device-forward.log")
+        .into_iter()
+        .filter(|c| c.1 == 2001)
+        .map(|c| c.2)
+        .collect();
+    assert_eq!(fwd.iter().copied().fold(f32::MIN, f32::max), 1.0);
+    assert!(fwd.iter().all(|&v| v > -1e-4), "only forward");
+}
