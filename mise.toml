@@ -20,8 +20,17 @@ CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static -
 lua = "5.1.5"
 
 [tasks.test]
-description = "Run the workspace tests on the host"
-run = "cargo test --workspace"
+description = "Run the workspace tests and the probe mod's Lua tests on the host"
+run = ["cargo test --workspace", "mise run probe-lua-test"]
+
+[tasks.probe-lua-test]
+description = "Check the probe mod's Lua and missions offline with Lua 5.1"
+# POSIX shell only (macOS, Linux): run.lua calls find and unzip.
+run = '''
+set -eu
+lua -v 2>&1 | grep -q '^Lua 5\.1' || { echo "probe-lua-test: lua is not Lua 5.1" >&2; exit 1; }
+lua examples/probe/mod-tests/run.lua examples/probe/mod examples/probe/mod-tests
+'''
 
 [tasks.lint]
 description = "Format check, clippy and rustdoc"

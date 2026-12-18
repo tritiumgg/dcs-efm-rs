@@ -83,6 +83,14 @@ local MI24W_SHELL_CELLS =
 	{84, "LEFT_WHEEL"}, {85, "RIGHT_WHEEL"},
 }
 
+-- MI24W_SHELL_CELLS plus cell 60, PWD, which the collision shell also has.
+-- Damage.lua defines damage_cells["PWD"] = 60 and marks it "Obsolete" (read from
+-- ED's files).
+local MI24W_FIXED_CELLS = {{60, "PWD"}}
+for _, c in ipairs(MI24W_SHELL_CELLS) do
+	MI24W_FIXED_CELLS[#MI24W_FIXED_CELLS + 1] = c
+end
+
 -- The vehicle types, all flown by efm_probe.dll. On the uh-60a shape, with posts
 -- that name cells 83-85, which that shape's collision shell does not have, and
 -- damage cells 0, 65 and 83-85, which it does not have either, the probe tips over
@@ -105,7 +113,11 @@ local MI24W_SHELL_CELLS =
 -- small blast meant for the tail boom (7 m behind the probe, a test value,
 -- [unverified]) may drop the tail before the probe dies. In probe-hot-detach the
 -- TAIL cell went to 0 at the third blast and the probe lived [seen in DCS
--- 2.9.34.31370]; that the shape's tail detached is [unverified]. Shape and
+-- 2.9.34.31370]; that the shape's tail detached is [unverified]. efm-probe-fixed
+-- is efm-probe with cell 60 (PWD) added to its damage table, and with a position
+-- (pos, at main_gear_pos or nose_gear_pos) and its wheel cell
+-- (collision_shell_name) on each post, as ED's SA342 posts do (read from ED's
+-- files); whether this clears the dcs.log errors is [unverified]. Shape and
 -- wreck names are stock names in DCS's base install, Bazar/World/Shapes (read from
 -- ED's files), not test values.
 PROBE_VARIANTS =
@@ -157,6 +169,22 @@ PROBE_VARIANTS =
 			probe_wheel(0, 1, 82, {collision_shell_name = "FUSELAGE_BOTTOM", pos = {-7.0, -1.0, 0.0}}), -- pos: test value, m
 			probe_wheel(5, 6, 4, {collision_shell_name = "CABIN_LEFT_SIDE", pos = {1.0, -1.0, -1.0}}), -- pos: test value, m
 			probe_wheel(3, 4, 5, {collision_shell_name = "CABIN_RIGHT_SIDE", pos = {1.0, -1.0, 1.0}}), -- pos: test value, m
+		},
+	},
+	{
+		name          = "efm-probe-fixed",
+		display_name  = "EFM Probe Fixed",
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		damage        = probe_damage(MI24W_FIXED_CELLS, "mi-24v-tail"),
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
+		-- pos repeats the gear positions above; the left wheel mirrors main_gear_pos.
+		suspension    =
+		{
+			probe_wheel(0, 1, 83, {collision_shell_name = "FRONT_WHEEL", pos = {3.0, -1.0, 0.0}}), -- pos: test value, m
+			probe_wheel(5, 6, 84, {collision_shell_name = "LEFT_WHEEL", pos = {-1.0, -1.0, -1.0}}), -- pos: test value, m
+			probe_wheel(3, 4, 85, {collision_shell_name = "RIGHT_WHEEL", pos = {-1.0, -1.0, 1.0}}), -- pos: test value, m
 		},
 	},
 	{
