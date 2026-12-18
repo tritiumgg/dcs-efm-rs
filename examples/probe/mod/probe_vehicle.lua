@@ -41,13 +41,15 @@ end
 -- DCS's Scripts/Aircrafts/_Common/Damage.lua (read from ED's files). ED's OH-58D
 -- blade cells declare droppable = true and droppable_shape (read from ED's files);
 -- that a failed cell then drops that shape is [unverified].
--- cells lists {id, name}; every cell gets critical_damage 5 (a test value), and
--- the tail cell (55) is droppable as tail_shape.
-local function probe_damage(cells, tail_shape)
+-- cells lists {id, name}; every cell gets critical_damage `strength` (5 if nil),
+-- and the tail cell (55) is droppable as tail_shape, with critical_damage
+-- `tail_strength` (`strength` if nil).
+local function probe_damage(cells, tail_shape, strength, tail_strength)
 	local t = {}
 	for _, c in ipairs(cells) do
-		t[c[1]] = {critical_damage = 5} -- test value
+		t[c[1]] = {critical_damage = strength or 5} -- test value
 	end
+	t[55].critical_damage = tail_strength or strength or 5 -- test value
 	t[55].droppable = true
 	t[55].droppable_shape = tail_shape
 	return t
@@ -102,7 +104,13 @@ local MI24W_SHELL_CELLS =
 -- 83-85 that its posts name (read from ED's files), as ED's AH-64D posts name wheel
 -- cells (read from ED's files); efm-probe-shell keeps the uh-60a shape and names a cell of its collision
 -- shell and a position on each post, as ED's SA342 posts do (read from ED's files).
--- Each has a damage table of exactly its shell's cells. Shape and wreck names are
+-- Each has a damage table of exactly its shell's cells. efm-probe-detach is
+-- efm-probe-wheels with a damage table for a tail that fails first: every cell
+-- critical_damage 100 and the TAIL cell (55) 0.5, and life 100 in place of 10 (all
+-- test values), so a small blast meant for the tail boom (7 m behind the probe, a
+-- test value, [unverified]) may drop the tail before the probe dies [unverified]. Whether a shape on which the probe stays level is the
+-- MI-24W or the uh-60a is [unverified]; if it is the uh-60a, efm-probe-detach
+-- needs efm-probe-shell's shape, posts and cells. Shape and wreck names are
 -- stock names in DCS's base install, Bazar/World/Shapes (read from ED's files), not
 -- test values.
 PROBE_VARIANTS =
@@ -156,6 +164,22 @@ PROBE_VARIANTS =
 			probe_wheel(3, 4, 5, {collision_shell_name = "CABIN_RIGHT_SIDE", pos = {1.0, -1.0, 1.0}}), -- pos: test value, m
 		},
 	},
+	{
+		name          = "efm-probe-detach",
+		display_name  = "EFM Probe Detach",
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		damage        = probe_damage(MI24W_SHELL_CELLS, "mi-24v-tail", 100, 0.5), -- test values: strong cells, a weak tail
+		life          = 100, -- test value
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
+		suspension    =
+		{
+			probe_wheel(0, 1, 83), -- test value: nose wheel, draw args 0 and 1; cell 83, FRONT_WHEEL in the shell
+			probe_wheel(5, 6, 84), -- test value: left wheel, draw args 5 and 6; cell 84, LEFT_WHEEL in the shell
+			probe_wheel(3, 4, 85), -- test value: right wheel, draw args 3 and 4; cell 85, RIGHT_WHEEL in the shell
+		},
+	},
 }
 
 -- Adds one variant to DCS's unit database and returns the EFM table make_flyable
@@ -182,7 +206,7 @@ local function add_probe(v)
 				file     = v.shape,
 				username = v.name,
 				index    = WSTYPE_PLACEHOLDER,
-				life     = 10, -- test value
+				life     = v.life or 10, -- test value
 				vis      = 3, -- test value
 				desrt    = v.wreck,
 				fire     = {300, 2}, -- test value: seconds, meters
