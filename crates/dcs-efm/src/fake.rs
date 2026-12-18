@@ -204,6 +204,19 @@ pub struct FakeDcs<'h, T: Efm> {
     pub after_configure: fn(),
     /// Whether DCS reads parameters through `ed_fm_get_param`; true by default.
     pub read_params: bool,
+    /// Axis commands [`FakeDcs::spawn`] sends in the spawn frame, in order, between
+    /// the second and third spawn command (`1609 = 0` and `2035 = 0`). Empty by
+    /// default, as DCS with no input device.
+    ///
+    /// With input devices connected, no resting value of an axis comes at a spawn.
+    /// A pedal axis whose reading moved in almost every input poll arrived there in
+    /// every spawn as 12 to 16 `ed_fm_set_command(2003, ...)` calls, about 17 ms
+    /// after `1609 = 0`, in every start kind; roll and pitch axes that had not moved
+    /// did not [seen in DCS 2.9.33.31054: `fixtures/dcs/device-spawn.log`, and six
+    /// more spawns in the raw log behind it]. That DCS sends an axis when the
+    /// device's reading changes is \[unverified\]. Set it to the test's own axis
+    /// values.
+    pub spawn_axes: Vec<(i32, f32)>,
     /// Loop guard: the most `true` answers DCS takes from one loop in a frame.
     pub loop_limit: usize,
 }
@@ -217,6 +230,7 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
             cfg_path: c"",
             after_configure: || {},
             read_params: true,
+            spawn_axes: Vec::new(),
             loop_limit: 1000,
         }
     }
@@ -237,9 +251,9 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
     /// Spawns the aircraft and runs the spawn frame, in the order seen in DCS 2.9.33:
     /// install path, configure, flags, fuel, change mass, flags, the `livery`
     /// property, state, clouds and wind field, start (then `make_balance` for an air
-    /// start), draw args and parameters, the cockpit draw args, the spawn commands,
-    /// state again and the first `ed_fm_simulate` with [`SPAWN_DT`]. That frame reads
-    /// no loads.
+    /// start), draw args and parameters, the cockpit draw args, the spawn commands
+    /// with [`FakeDcs::spawn_axes`] among them, state again and the first
+    /// `ed_fm_simulate` with [`SPAWN_DT`]. That frame reads no loads.
     /// Returns `make_balance`'s answer and the 15 values, for an air start.
     pub fn spawn(
         &mut self,
@@ -301,6 +315,11 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
             h.ed_fm_set_command(id, value);
             if i < 2 {
                 self.params(&STICK_PARAMS);
+            }
+            if i == 1 {
+                for &(id, value) in &self.spawn_axes {
+                    h.ed_fm_set_command(id, value);
+                }
             }
         }
         self.params(&SPAWN_TAIL_PARAMS);

@@ -665,3 +665,127 @@ fn fake_dcs_reads_the_ground_params_only_on_the_ground() {
         dcs.release();
     }
 }
+
+/// The calls of the `nth` spawn (from 0) of a fixture, from its `ed_fm_configure`
+/// to the end of its spawn frame, with only the first call of each export from
+/// another thread, as in [`fixture`]; and that frame's `ed_fm_set_command` calls.
+fn spawn_frame(name: &str, nth: usize) -> (Vec<Export>, Vec<(i32, f32)>) {
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join(name)).unwrap();
+    let calls: Vec<Call> = parse(&log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::Call(c) => Some(c),
+            _ => None,
+        })
+        .collect();
+    let start = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.export == Export::Configure)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("{name}: no spawn {nth}"))
+        .0;
+    let (main, frame) = (calls[start].thread, calls[start].frame);
+    let mut out = Vec::new();
+    let mut commands = Vec::new();
+    let mut other_seen = Vec::new();
+    for c in &calls[start..] {
+        if c.thread != main {
+            if other_seen.contains(&c.export) {
+                continue;
+            }
+            other_seen.push(c.export);
+        }
+        out.push(c.export);
+        if c.export == Export::SetCommand {
+            commands.push((
+                c.arg("command").unwrap().i32().unwrap(),
+                c.arg("value").unwrap().f32().unwrap(),
+            ));
+        }
+        if c.export == Export::Simulate {
+            assert_eq!(c.frame, frame, "{name}: spawn {nth} frame");
+            return (out, commands);
+        }
+    }
+    panic!("{name}: spawn {nth} has no ed_fm_simulate");
+}
+
+/// With input devices connected, DCS sends the moving pedal axis in each spawn
+/// frame between `1609 = 0` and `2035 = 0`, and no other axis: `FakeDcs` sends its
+/// `spawn_axes` at that point.
+#[test]
+fn a_spawn_with_devices_sends_the_moving_axes_among_the_spawn_commands() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (nth, (kind, _)) in KINDS.into_iter().enumerate() {
+        let (want, commands) = spawn_frame("device-spawn.log", nth);
+        let axes: Vec<(i32, f32)> = commands
+            .iter()
+            .copied()
+            .filter(|&(id, _)| ![1609, 2035, 2659].contains(&id))
+            .collect();
+        assert!(
+            (12..=16).contains(&axes.len()) && axes.iter().all(|&(id, _)| id == 2003),
+            "spawn {nth}: {axes:?}"
+        );
+        let at = commands.iter().position(|&(id, _)| id == 2003).unwrap();
+        assert_eq!(&commands[..at], &[(1609, 1.0), (1609, 0.0)]);
+        assert_eq!(commands[at + axes.len()], (2035, 0.0));
+
+        // Test values, as many as DCS sent.
+        let snap = probe_snapshot(kind);
+        let mut dcs = FakeDcs::new(&HOST);
+        dcs.spawn_axes = vec![(2003, 0.25); axes.len()];
+        take();
+        dcs.spawn(c"C:\\Mods\\T", kind, &snap, 200.0);
+        let seen = take();
+        dcs.release();
+        let from = seen.iter().position(|&e| e == Export::Configure).unwrap();
+        assert_eq!(
+            fold(seen[from..].iter().copied()),
+            fold(want),
+            "spawn {nth}"
+        );
+    }
+}
+
+/// The stick axes of the same spawns come later, when the untouched force-feedback
+/// stick moved by itself: roll 34, 198 and 119 frames after the spawn's
+/// `ed_fm_configure`, pitch only in the air spawn, 503 frames after it. Why it
+/// moved (the base drifting, or DCS's force on it) is [unverified]. The cut
+/// holds each spawn's first 3 frames and, for each of these commands, its frame and
+/// the frame before; the raw log has no earlier roll or pitch command in these
+/// spawns. So these are the first in the fixture, and the first DCS sent.
+#[test]
+fn untouched_stick_axes_first_come_after_the_spawn_frame() {
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join("device-spawn.log")).unwrap();
+    let mut spawn = None;
+    let mut first: Vec<(u64, i32, u64, f32)> = Vec::new();
+    for l in parse(&log).unwrap() {
+        let Line::Call(c) = l else { continue };
+        if c.export == Export::Configure {
+            spawn = Some(c.frame);
+        }
+        if c.export != Export::SetCommand {
+            continue;
+        }
+        let id = c.arg("command").unwrap().i32().unwrap();
+        let s = spawn.unwrap();
+        if [2001, 2002].contains(&id) && !first.iter().any(|f| f.0 == s && f.1 == id) {
+            let value = c.arg("value").unwrap().f32().unwrap();
+            first.push((s, id, c.frame - s, value));
+        }
+    }
+    assert_eq!(
+        first,
+        [
+            (0, 2002, 34, -0.053_253_174),
+            // The cold spawn last sent 0.085998535: the stick moved between spawns.
+            (6200, 2002, 198, 0.085_845_95),
+            (12397, 2002, 119, 0.085_968_02),
+            // Near full deflection while the probe fell.
+            (12397, 2001, 503, 0.998_718_26)
+        ]
+    );
+}

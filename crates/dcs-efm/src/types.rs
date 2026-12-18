@@ -331,6 +331,20 @@ pub struct Clouds {
 /// stock-aircraft scripted check, DCS 2.9.33), read from their cockpit controls and
 /// their response. Keys arrive under their own ids with value 0; DCS does not map
 /// them onto axis ids [seen in DCS 2.9.33: `key-commands.log`].
+///
+/// With input devices bound, a scripted value still arrives unchanged, and the
+/// pilot's invert and curve do not touch it [seen in DCS 2.9.33:
+/// `fixtures/dcs/device-axes.log`]. A device value has them applied before it
+/// arrives: across the screen where the pilot set an invert and a curve on pitch,
+/// the device pitch value changed sign (0.094 to -0.0045) while roll stayed, and
+/// afterward a full forward stick arrived as +1 [seen in DCS 2.9.33:
+/// `device-axes.log`, `device-forward.log`]. The sign without the invert is
+/// \[unverified\]: no earlier move has a known direction. A pilot's invert can
+/// reverse a device axis's sign, so the signs below are certain only for scripted
+/// values. The next device value on an axis replaces a held scripted value, and a
+/// device that sends none leaves it [seen in DCS 2.9.33: `device-axes.log`]; that
+/// DCS sends one when the device's reading changes is \[unverified\]: DCS also
+/// sent values equal to the one before.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Command {
     /// Command id.
