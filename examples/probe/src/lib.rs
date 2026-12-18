@@ -2,7 +2,8 @@
 //! call DCS makes, with its raw arguments in DCS axes, so its log can be replayed.
 //! Neutral unless armed: a mission's marker fuel turns on the [`lift`] mode, which
 //! returns loads that lift a ground-started probe a few meters and land it again.
-//! Its `ed_fm_get_param` answers stay 0 in every mode.
+//! Its `ed_fm_get_param` answers stay 0 in every mode. Its `ed_fm_get_internal_fuel`
+//! answer is the mission's fuel plus every `ed_fm_refueling_add_fuel` amount.
 //!
 //! The log format is in [`format`](mod@format). The log goes to `<DCS user folder>\Logs\
 //! efm-probe-<unix seconds>.log` ([`paths`]).
@@ -264,7 +265,8 @@ fn written(e: Export, frame: u64, count: bool) -> bool {
 
 /// The probe's flight model: neutral answers (zero loads, no mass change, every
 /// parameter 0, no balance) unless the [`lift`] mode is armed; then only the loads
-/// change. The [`draw`] marker mode writes the draw arguments. Each instance keeps
+/// change. It reports its internal fuel: the mission's fuel plus every amount
+/// refueled. The [`draw`] marker mode writes the draw arguments. Each instance keeps
 /// its own lift and draw state.
 pub struct Probe {
     lift: Lift,
@@ -322,6 +324,18 @@ impl Efm for Probe {
     fn set_internal_fuel(&mut self, kg: f64) {
         self.fuel = kg;
         self.lift.set_fuel(kg);
+    }
+
+    /// The mission's fuel plus every amount refueled since, or 0 before DCS sends
+    /// the mission's fuel.
+    fn internal_fuel(&self) -> f64 {
+        if self.fuel.is_nan() { 0.0 } else { self.fuel }
+    }
+
+    /// Adds `kg` to the reported fuel. The lift and draw modes keep what the start
+    /// call armed.
+    fn refuel_add(&mut self, kg: f64) {
+        self.fuel = self.internal_fuel() + kg;
     }
 
     fn start(&mut self, kind: StartKind) {

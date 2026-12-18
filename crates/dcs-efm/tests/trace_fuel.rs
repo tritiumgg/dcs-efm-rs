@@ -73,7 +73,8 @@ fn dcs_adds_fuel_in_steps_of_two_while_the_dll_reports_none() {
     let release = all.iter().find(|c| c.export == Export::Release).unwrap();
     assert!(release.frame - start.frame - add.last().unwrap().0 <= 17);
 
-    // The probe answers `ed_fm_get_internal_fuel` with 0 (the default), so DCS saw
+    // The probe of this recording, built from commit cff7e5f, answered
+    // `ed_fm_get_internal_fuel` with 0 (the default), so DCS saw
     // no fuel rise; and DCS's own mass did not change. Both rest on the frames the
     // cut keeps (the raw log samples the rest).
     let fuel: Vec<f64> = all
