@@ -63,7 +63,14 @@ pub struct DcsSnapshot {
 
 impl DcsSnapshot {
     /// An aircraft at rest on flat ground at sea level, level, facing north, in
-    /// standard atmosphere, with made-up round test values for mass.
+    /// standard atmosphere, with made-up round test values for mass. Its posts
+    /// report all nine values 0, `integrity_factor` included, as DCS reports the
+    /// probe's posts in every traced frame: level at rest (`hot-lift.log` after its
+    /// landing, `hot-steps.log`), in an air start that falls to the ground
+    /// (`air-contact.log`), and tipped about 0.7 rad in bank at rest, in a touchdown
+    /// and under damage (`posts.log`, `damage.log`) [seen in DCS 2.9.33.31054 and
+    /// 2.9.34.31370: every fixture in `fixtures/dcs/`]. The probe's shape has no
+    /// wheel cells; what DCS reports for posts that do touch is \[unverified\].
     pub const AT_REST: Self = Self {
         surface: (0.0, 0.0, 1, [0.0, 1.0, 0.0]),
         mass: (1000.0, [0.0, 0.0, 0.0], [1000.0, 2000.0, 3000.0]),
@@ -76,7 +83,7 @@ impl DcsSnapshot {
         posts: [EdFmSuspensionInfo {
             acting_force: [0.0; 3],
             acting_force_point: [0.0; 3],
-            integrity_factor: 1.0,
+            integrity_factor: 0.0,
             struct_compression: 0.0,
             wheel_speed_x: 0.0,
         }; 4],

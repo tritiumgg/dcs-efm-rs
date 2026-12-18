@@ -789,3 +789,66 @@ fn untouched_stick_axes_first_come_after_the_spawn_frame() {
         ]
     );
 }
+
+/// Each `ed_fm_suspension_feedback` call of a fixture as `(frame, idx, nine values)`.
+fn posts(name: &str) -> Vec<(u64, i32, [f64; 9])> {
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join(name)).unwrap();
+    parse(&log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::Call(c) if c.export == Export::SuspensionFeedback => Some(c),
+            _ => None,
+        })
+        .map(|c| {
+            let idx = c.arg("idx").unwrap().i32().unwrap();
+            let v = c.args[1..].iter().map(|(_, v)| v.f64().unwrap());
+            let mut out = [0.0; 9];
+            for (o, x) in out.iter_mut().zip(v) {
+                *o = x;
+            }
+            (c.frame, idx, out)
+        })
+        .collect()
+}
+
+#[test]
+fn at_rest_posts_report_what_dcs_reports_at_rest() {
+    let rest = &DcsSnapshot::AT_REST.posts[0];
+    let at_rest = [
+        rest.acting_force[0],
+        rest.acting_force[1],
+        rest.acting_force[2],
+        rest.acting_force_point[0],
+        rest.acting_force_point[1],
+        rest.acting_force_point[2],
+        rest.integrity_factor,
+        rest.struct_compression,
+        rest.wheel_speed_x,
+    ];
+    assert!(DcsSnapshot::AT_REST.posts.iter().all(|p| p == rest));
+
+    // Every post report in every fixture, among them: level rests in
+    // `hot-lift.log` (frames 2120-2267) and `hot-steps.log`; an air start that
+    // falls to the ground (`air-contact.log`); a touchdown, its bounces and a rest
+    // of the tipped probe (`posts.log`, frames 39,840-40,650); damage bursts
+    // (`damage.log`).
+    let mut names: Vec<String> = std::fs::read_dir(FIXTURES)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".log"))
+        .collect();
+    names.sort();
+    assert!(names.len() >= 16, "{names:?}");
+    let mut n = 0;
+    for name in &names {
+        let p = posts(name);
+        assert!(!p.is_empty(), "{name}");
+        for (frame, idx, v) in &p {
+            assert_eq!(*v, at_rest, "{name}: frame {frame}, post {idx}");
+        }
+        n += p.len();
+    }
+    assert!(n >= 7_000, "{n}");
+    assert!(posts("posts.log").iter().any(|p| p.0 >= 40_640));
+}
