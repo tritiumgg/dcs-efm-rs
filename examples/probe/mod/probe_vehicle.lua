@@ -68,8 +68,8 @@ local UH60A_SHELL_CELLS =
 }
 
 -- Every cell name in the collision shell of the stock MI-24W shape
--- (mi-24v-collision.edm, named in MI-24W.lods), with its id in Damage.lua (read
--- from ED's files). It has the three wheel cells 83-85.
+-- (mi-24v-collision.edm, named in MI-24W.lods) except PWD, with its id in
+-- Damage.lua (read from ED's files). It has the three wheel cells 83-85.
 local MI24W_SHELL_CELLS =
 {
 	{0, "NOSE_CENTER"}, {3, "COCKPIT"}, {4, "CABIN_LEFT_SIDE"}, {5, "CABIN_RIGHT_SIDE"},
@@ -83,8 +83,8 @@ local MI24W_SHELL_CELLS =
 	{84, "LEFT_WHEEL"}, {85, "RIGHT_WHEEL"},
 }
 
--- MI24W_SHELL_CELLS plus cell 60, PWD, which the collision shell also has.
--- Damage.lua defines damage_cells["PWD"] = 60 and marks it "Obsolete" (read from
+-- MI24W_SHELL_CELLS plus cell 60, PWD, which the collision shell also has (read
+-- from ED's files): every cell of the shell. Damage.lua defines damage_cells["PWD"] = 60 and marks it "Obsolete" (read from
 -- ED's files).
 local MI24W_FIXED_CELLS = {{60, "PWD"}}
 for _, c in ipairs(MI24W_SHELL_CELLS) do
@@ -104,8 +104,8 @@ end
 -- posts name (read from ED's files), as ED's AH-64D posts name wheel cells (read
 -- from ED's files); efm-probe-wheels holds a roll of 0.016 rad from 5 s after a
 -- ground spawn, with load reported on the nose post only [seen in DCS
--- 2.9.34.31370]. Each type in PROBE_VARIANTS has a damage table of exactly its
--- shell's cells. With the
+-- 2.9.34.31370]. efm-probe-shell and efm-probe-fixed have a damage table of
+-- exactly their shell's cells; the other MI-24W types lack PWD. With those
 -- MI-24W cells, dcs.log reports "No property record for cell "PWD"" and "Corrupt
 -- damage model" [seen in DCS 2.9.34.31370]. efm-probe-detach is efm-probe-wheels
 -- with a damage table for a tail that fails first: every cell critical_damage 100

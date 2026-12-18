@@ -21,6 +21,7 @@ lua = "5.1.5"
 
 [tasks.test]
 description = "Run the workspace tests and the probe mod's Lua tests on the host"
+# POSIX shell only (macOS, Linux), as probe-lua-test.
 run = ["cargo test --workspace", "mise run probe-lua-test"]
 
 [tasks.probe-lua-test]

@@ -106,7 +106,11 @@ end
 
 -- Each test file sees `test(name, fn)`, `variant(name)`, PROBE_VARIANTS, ADDED
 -- (the tables passed to add_aircraft) and MOD_DIR.
-for _, path in ipairs(lines_of("find " .. shell_quote(tests_dir) .. " -name '*_test.lua'")) do
+local test_files = lines_of("find " .. shell_quote(tests_dir) .. " -name '*_test.lua'")
+if #test_files == 0 then
+	fail("test files", "no *_test.lua in " .. tests_dir)
+end
+for _, path in ipairs(test_files) do
 	local chunk, err = loadfile(path)
 	if not chunk then
 		fail(path, err)
