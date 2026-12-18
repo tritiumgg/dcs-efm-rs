@@ -121,6 +121,82 @@ const PRE_START_CLOUDS: (f32, f32) = (-1.0, -1.0);
 /// call in `cold.log`, `hot.log` and `air.log`].
 pub const DRAW_ARGS: usize = 1024;
 
+/// Draw arguments DCS writes itself into the `ed_fm_set_draw_args_v2` array before
+/// the first call of a spawn, `(index, value)` [seen in DCS 2.9.34.31370:
+/// `fixtures/dcs/draw.log`, the first `D` line of each spawn; the same at all 8 spawns
+/// of that session, hot and cold, before and after the probe began to tip]. 27, 32,
+/// 445, 465, 481 and 482 come only there. 0, 3 and 5 stay 1 through frame 1 and are
+/// 0 from frame 2 on. DCS also writes 324 and 325 there and at every later call (see
+/// [`DCS_SPAWN_VARYING_DRAW_ARGS`]). The values may depend on the shape
+/// \[unverified\].
+pub const DCS_FIRST_DRAW_ARGS: [(usize, f32); 9] = [
+    (0, 1.0),
+    (3, 1.0),
+    (5, 1.0),
+    (27, 0.02),
+    (32, 0.1),
+    (445, 0.1),
+    (465, 0.1),
+    (481, 2.2),
+    (482, 1.7),
+];
+
+/// Draw arguments DCS writes itself before every later `ed_fm_set_draw_args_v2` call
+/// of a spawn, from its second call (in the spawn frame), with the value it writes:
+/// in the marker spawn, these entries held DCS's value, not the probe's 0.25, at
+/// every call [seen in DCS 2.9.34.31370: `fixtures/dcs/draw.log`, `probe-hot-draw`].
+/// 0, 3 and 5 are 1 through frame 1 (see [`DCS_FIRST_DRAW_ARGS`]); 50 starts in
+/// frame 1. These values are those of an undamaged aircraft: in a spawn that took
+/// damage, DCS ramped 50 from 0 to 0.4 by 0.008 per 50 Hz tick, and 99 (not written
+/// before) from -0.15 to -1 by -0.15, after the damage [seen in DCS 2.9.34.31370: the
+/// raw log behind `fixtures/dcs/damage.log`, from frame 51,943]. `FakeDcs` writes
+/// the undamaged values.
+pub const DCS_DRAW_ARGS: [(usize, f32); 13] = [
+    (0, 0.0),
+    (1, 0.0),
+    (2, 0.0),
+    (3, 0.0),
+    (4, 0.0),
+    (5, 0.0),
+    (6, 0.0),
+    (50, 0.0),
+    (76, 1.0),
+    (77, 1.0),
+    (134, 0.0),
+    (135, 0.0),
+    (136, 0.0),
+];
+
+/// Draw arguments DCS writes at every `ed_fm_set_draw_args_v2` call of a spawn, with
+/// a value fixed through the spawn that differs at every spawn (324 from 0.0079 to
+/// 0.9993, 325 from 0.036 to 0.84, over the 8 spawns of one session) [seen in DCS
+/// 2.9.34.31370: `fixtures/dcs/draw.log`; the marker spawn held them at every call].
+/// What sets them is \[unverified\]. `FakeDcs` writes the values of the neutral
+/// spawn in `draw.log`, fixed, so tests stay repeatable.
+pub const DCS_SPAWN_VARYING_DRAW_ARGS: [(usize, f32); 2] =
+    [(324, 0.298_074_28), (325, 0.388_012_32)];
+
+/// The draw argument DCS writes at the first `ed_fm_set_draw_args_v2` call after each
+/// `ed_fm_set_fc3_cockpit_draw_args_v2` call, and its value there in the neutral
+/// spawn [seen in DCS 2.9.34.31370: `fixtures/dcs/draw.log`]. Over the marker's 0.25
+/// it wrote -1 the first time and -0.75 after; why is \[unverified\]. `FakeDcs`
+/// writes it in frame 1, after its one cockpit call in the spawn frame.
+pub const DCS_COCKPIT_DRAW_ARG: (usize, f32) = (41, -1.0);
+
+/// Draw arguments DCS writes itself every 50 Hz tick of the frame counter: frames 2,
+/// 5 and 8 of every 10 after `ed_fm_configure` [seen in DCS 2.9.34.31370:
+/// `fixtures/dcs/draw.log`; 900 ticks each, in both spawns]. 459 and 524 are 0 in an
+/// undamaged spawn; after damage, DCS ramped 459 by 0.005 per tick to 0.545 [seen in
+/// DCS 2.9.34.31370: the raw log behind `fixtures/dcs/damage.log`]. 460
+/// rises by 0.005 per tick from the value in the array, to 1 (0 to 1 in the neutral
+/// spawn, the marker 0.25 to 0.255 at every tick in the marker spawn). 523 is a
+/// triangle of 0.002 per tick from 0: up to 1, then down, whatever the array holds.
+/// What they draw on the stock UH-60A shape is \[unverified\].
+pub const DCS_TICK_DRAW_ARGS: [usize; 4] = [459, 460, 523, 524];
+
+/// Step per tick of draw argument 460, then 523 (see [`DCS_TICK_DRAW_ARGS`]).
+const TICK_STEPS: (f32, f64) = (0.005, 0.002);
+
 /// Parameter ids DCS reads after the first `ed_fm_set_draw_args_v2` of a spawn, and
 /// after the one in each frame, following [`FRAME_DRAW_HEAD`] [seen in DCS 2.9.33:
 /// `cold.log` frames 0 and 2].
@@ -203,6 +279,12 @@ const LERX: u32 = 3;
 pub struct FakeDcs<'h, T: Efm> {
     host: &'h Host<T>,
     draw_args: [f32; DRAW_ARGS],
+    /// `ed_fm_set_draw_args_v2` calls since the last `ed_fm_configure`.
+    draw_calls: u64,
+    /// Frames since the last `ed_fm_configure`; the spawn frame is 0.
+    frame_no: u64,
+    /// 50 Hz ticks of [`DCS_TICK_DRAW_ARGS`] since the last `ed_fm_configure`.
+    ticks: u64,
     /// `ed_fm_configure`'s `cfg_path`. DCS passes an empty string for the probe
     /// vehicle [seen in DCS 2.9.33: `cold.log` line 3], the default.
     pub cfg_path: &'static CStr,
@@ -234,6 +316,9 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         Self {
             host,
             draw_args: [0.0; DRAW_ARGS],
+            draw_calls: 0,
+            frame_no: 0,
+            ticks: 0,
             cfg_path: c"",
             after_configure: || {},
             read_params: true,
@@ -275,6 +360,10 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
             h.ed_fm_set_plugin_data_install_path(install_path.as_ptr());
             h.ed_fm_configure(self.cfg_path.as_ptr());
         }
+        // DCS passes a fresh array at each spawn [seen in DCS 2.9.34.31370: the first
+        // `D` line of each spawn lists only the first call's entries].
+        self.draw_args = [0.0; DRAW_ARGS];
+        (self.draw_calls, self.frame_no, self.ticks) = (0, 0, 0);
         (self.after_configure)();
         h.ed_fm_unlimited_fuel(0);
         h.ed_fm_set_immortal(0);
@@ -375,13 +464,54 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
     }
 
     /// `ed_fm_enable_debug_info`, the state, and `ed_fm_simulate(dt)`.
-    fn end_frame(&self, snap: &DcsSnapshot, dt: f64) {
+    fn end_frame(&mut self, snap: &DcsSnapshot, dt: f64) {
         self.host.ed_fm_enable_debug_info();
         self.state(snap, snap.clouds);
         self.host.ed_fm_simulate(dt);
+        self.frame_no += 1;
+    }
+
+    /// Writes the draw arguments DCS writes itself before a call, in the timing
+    /// traced (see [`DCS_DRAW_ARGS`]).
+    fn dcs_draw_args(&mut self) {
+        let a = &mut self.draw_args;
+        let (call, frame) = (self.draw_calls, self.frame_no);
+        for (i, v) in DCS_SPAWN_VARYING_DRAW_ARGS {
+            a[i] = v;
+        }
+        if call == 0 {
+            for (i, v) in DCS_FIRST_DRAW_ARGS {
+                a[i] = v;
+            }
+            return;
+        }
+        for (i, v) in DCS_DRAW_ARGS {
+            if i != 50 || frame > 0 {
+                a[i] = v;
+            }
+        }
+        if frame < 2 {
+            for i in [0, 3, 5] {
+                a[i] = 1.0;
+            }
+        }
+        if frame == 1 {
+            a[DCS_COCKPIT_DRAW_ARG.0] = DCS_COCKPIT_DRAW_ARG.1;
+        }
+        if matches!(frame % 10, 2 | 5 | 8) {
+            self.ticks += 1;
+            let [z0, rise, tri, z1] = DCS_TICK_DRAW_ARGS;
+            a[z0] = 0.0;
+            a[z1] = 0.0;
+            a[rise] = (a[rise] + TICK_STEPS.0).min(1.0);
+            let t = (self.ticks as f64 * TICK_STEPS.1) % 2.0;
+            a[tri] = (if t <= 1.0 { t } else { 2.0 - t }) as f32;
+        }
     }
 
     fn draw(&mut self) {
+        self.dcs_draw_args();
+        self.draw_calls += 1;
         let len = self.draw_args.len();
         // SAFETY: the array is live and `len` long.
         unsafe {
@@ -522,7 +652,10 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
     }
 
     /// Draw argument `i` as the aircraft last wrote it through
-    /// `ed_fm_set_draw_args_v2`.
+    /// `ed_fm_set_draw_args_v2`. Before each call `FakeDcs` writes the entries DCS
+    /// writes itself ([`DCS_FIRST_DRAW_ARGS`], [`DCS_DRAW_ARGS`],
+    /// [`DCS_SPAWN_VARYING_DRAW_ARGS`], [`DCS_COCKPIT_DRAW_ARG`],
+    /// [`DCS_TICK_DRAW_ARGS`]), as DCS does, from all zeros at each spawn.
     pub fn draw_arg(&self, i: usize) -> Option<f32> {
         self.draw_args.get(i).copied()
     }

@@ -852,3 +852,97 @@ fn at_rest_posts_report_what_dcs_reports_at_rest() {
     assert!(n >= 7_000, "{n}");
     assert!(posts("posts.log").iter().any(|p| p.0 >= 40_640));
 }
+
+/// Each draw call's entries that differ from the array the call before left, as the
+/// probe's `D` lines list them, by frame after `ed_fm_configure`.
+type DrawChanges = Vec<(u64, Vec<(usize, f32)>)>;
+
+static DRAWN: Mutex<(u64, Vec<f32>, DrawChanges)> = Mutex::new((0, Vec::new(), Vec::new()));
+
+struct Drawn;
+
+impl Efm for Drawn {
+    fn configure(_cfg: &DcsConfig<'_>) -> Self {
+        Drawn
+    }
+    fn trace(rec: &CallRecord<'_>) {
+        if rec.export == Export::Simulate {
+            DRAWN.lock().unwrap().0 += 1;
+        }
+    }
+    fn draw_args(&self, out: &mut dcs_efm::DrawArgs<'_>) {
+        let mut d = DRAWN.lock().unwrap();
+        let (frame, last, lines) = &mut *d;
+        let now: Vec<f32> = (0..out.len()).map(|i| out.get(i).unwrap()).collect();
+        if last.is_empty() {
+            last.resize(now.len(), 0.0);
+        }
+        let changed: Vec<(usize, f32)> = (0..now.len())
+            .filter(|&i| now[i].to_bits() != last[i].to_bits())
+            .map(|i| (i, now[i]))
+            .collect();
+        if !changed.is_empty() {
+            lines.push((*frame, changed));
+        }
+        *last = now;
+    }
+}
+
+static DRAWN_HOST: Host<Drawn> = Host::new();
+
+#[test]
+fn fake_dcs_writes_the_draw_args_dcs_writes() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // The neutral spawn of `draw.log`: its `D` lines, by frame after the configure,
+    // over the first 12 frames, which the cut keeps in full. `FakeDcs` writes that
+    // spawn's 324 and 325.
+    let log = std::fs::read_to_string(Path::new(FIXTURES).join("draw.log")).unwrap();
+    let mut start = None;
+    let mut want: DrawChanges = Vec::new();
+    for l in parse(&log).unwrap() {
+        match l {
+            Line::Call(c) if c.export == Export::Configure => {
+                if start.is_some() {
+                    break;
+                }
+                start = Some(c.frame);
+            }
+            Line::DrawArgs { frame, entries, .. } => {
+                let f = frame - start.unwrap();
+                let e = entries;
+                if f <= 11 && !e.is_empty() {
+                    want.push((f, e));
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(want.len() >= 5, "{want:?}");
+
+    // A spawn after another passes a fresh array, as in DCS: the second spawn's
+    // calls list the same changes as the first's.
+    let snap = probe_snapshot(StartKind::Hot);
+    let mut dcs = FakeDcs::new(&DRAWN_HOST);
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        *DRAWN.lock().unwrap() = (0, Vec::new(), Vec::new());
+        dcs.spawn(c"C:\\Mods\\T", StartKind::Hot, &snap, 200.0);
+        for _ in 0..11 {
+            dcs.frame(&snap, 0.006);
+        }
+        dcs.release();
+        runs.push(std::mem::take(&mut DRAWN.lock().unwrap().2));
+    }
+    assert_eq!(runs[0], runs[1]);
+    let got = runs.swap_remove(0);
+    // The ramp of 523 is DCS's `float` sums; `FakeDcs` computes each value anew.
+    assert_eq!(got.len(), want.len(), "{got:?}\n{want:?}");
+    for ((gf, ge), (wf, we)) in got.iter().zip(&want) {
+        assert_eq!(gf, wf);
+        assert_eq!(ge.len(), we.len(), "frame {gf}: {ge:?} vs {we:?}");
+        for (g, w) in ge.iter().zip(we) {
+            assert_eq!(g.0, w.0, "frame {gf}");
+            assert!((g.1 - w.1).abs() < 1e-6, "frame {gf}: {g:?} vs {w:?}");
+        }
+    }
+}

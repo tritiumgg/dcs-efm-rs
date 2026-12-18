@@ -6,7 +6,10 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use dcs_efm::fake::{DRAW_ARGS, DcsSnapshot, FakeDcs, SPAWN_DT};
+use dcs_efm::fake::{
+    DCS_COCKPIT_DRAW_ARG, DCS_DRAW_ARGS, DCS_FIRST_DRAW_ARGS, DCS_SPAWN_VARYING_DRAW_ARGS,
+    DCS_TICK_DRAW_ARGS, DRAW_ARGS, DcsSnapshot, FakeDcs, SPAWN_DT,
+};
 use dcs_efm::replay::{self, Line};
 use dcs_efm::{Export, Host, StartKind};
 use efm_probe::Probe;
@@ -20,8 +23,20 @@ const INDEX: usize = 17;
 /// The value the test writes there. Test value.
 const VALUE: f32 = 0.75;
 
-/// A `D` line's frame, export and entries.
-type Draw = (u64, Export, Vec<(usize, f32)>);
+/// A `D` line's spawn (0-based), frame, export and entries.
+type Draw = (usize, u64, Export, Vec<(usize, f32)>);
+
+/// Whether DCS writes draw argument `i` itself, as `FakeDcs` does.
+fn dcs_writes(i: usize) -> bool {
+    DCS_FIRST_DRAW_ARGS
+        .iter()
+        .chain(&DCS_DRAW_ARGS)
+        .chain(&DCS_SPAWN_VARYING_DRAW_ARGS)
+        .map(|&(j, _)| j)
+        .chain([DCS_COCKPIT_DRAW_ARG.0])
+        .chain(DCS_TICK_DRAW_ARGS)
+        .any(|j| j == i)
+}
 
 fn install(root: &Path) -> CString {
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
@@ -55,12 +70,14 @@ fn draw_args_are_logged_and_marked() {
     let install_c = install(&root);
     let snap = DcsSnapshot::AT_REST;
 
-    // Neutral fuel: the probe writes nothing. After the spawn frame, the test makes
-    // the draw calls itself, so it can change an entry between two frames.
+    // Neutral fuel: the probe writes nothing, so only the entries DCS writes are
+    // set. After the spawn frame, the test makes the draw calls itself, from the
+    // array as DCS left it, so it can change an entry between two frames.
     let mut dcs = FakeDcs::new(&HOST);
     dcs.spawn(&install_c, StartKind::Hot, &snap, 200.0);
-    assert!((0..DRAW_ARGS).all(|i| dcs.draw_arg(i) == Some(0.0)));
-    let mut a = [0.0f32; DRAW_ARGS];
+    assert!((0..DRAW_ARGS).all(|i| dcs.draw_arg(i) == Some(0.0) || dcs_writes(i)));
+    let mut a: [f32; DRAW_ARGS] = core::array::from_fn(|i| dcs.draw_arg(i).unwrap());
+    let spawned = a;
     for frame in 0..2 {
         if frame == 1 {
             a[INDEX] = VALUE;
@@ -72,7 +89,7 @@ fn draw_args_are_logged_and_marked() {
     assert!(
         a.iter()
             .enumerate()
-            .all(|(i, &v)| v == if i == INDEX { VALUE } else { 0.0 })
+            .all(|(i, &v)| v == if i == INDEX { VALUE } else { spawned[i] })
     );
     dcs.release();
 
@@ -88,24 +105,49 @@ fn draw_args_are_logged_and_marked() {
     let text = log(&root, 2);
     std::fs::remove_dir_all(&root).unwrap();
     assert!(!text.contains("\nX,"), "lines were dropped");
-    let draws: Vec<Draw> = replay::parse(&text)
-        .unwrap()
-        .into_iter()
-        .filter_map(|l| match l {
+    let mut spawn = None::<usize>;
+    let mut draws: Vec<Draw> = Vec::new();
+    for l in replay::parse(&text).unwrap() {
+        match l {
+            Line::Header(_) => spawn = Some(spawn.map_or(0, |n| n + 1)),
             Line::DrawArgs {
                 frame,
                 export,
                 entries,
                 ..
-            } => Some((frame, export, entries)),
-            _ => None,
-        })
-        .collect();
-    // Only the test's change is logged, in the frame of its call: the spawn frame
-    // is 0, so the second call after it falls in frame 2. In the marker spawn,
-    // FakeDcs keeps the marker the probe wrote, so no call lists an entry.
+            } => draws.push((spawn.unwrap(), frame, export, entries)),
+            _ => {}
+        }
+    }
+    // In the neutral spawn, after the spawn frame, only the test's change is
+    // logged, in the frame of its call: the spawn frame is 0, so the second call
+    // after it falls in frame 2. The spawn frame's calls list what DCS wrote.
+    let neutral: Vec<&Draw> = draws.iter().filter(|d| d.0 == 0).collect();
+    assert!(neutral.iter().all(|d| d.2 == Export::SetDrawArgsV2));
+    assert!(
+        neutral
+            .iter()
+            .filter(|d| d.1 == 0)
+            .flat_map(|d| &d.3)
+            .all(|&(i, _)| dcs_writes(i))
+    );
     assert_eq!(
-        draws,
-        vec![(2, Export::SetDrawArgsV2, vec![(INDEX, VALUE)])]
+        neutral
+            .iter()
+            .filter(|d| d.1 > 0)
+            .map(|d| (d.1, d.3.clone()))
+            .collect::<Vec<_>>(),
+        vec![(2, vec![(INDEX, VALUE)])]
+    );
+    // In the marker spawn, the probe left the marker everywhere, so each call lists
+    // only entries DCS wrote over it.
+    let marked: Vec<&Draw> = draws.iter().filter(|d| d.0 == 1).collect();
+    assert!(!marked.is_empty());
+    assert!(
+        marked
+            .iter()
+            .flat_map(|d| &d.3)
+            .all(|&(i, _)| dcs_writes(i)),
+        "{marked:?}"
     );
 }

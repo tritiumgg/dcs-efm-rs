@@ -87,6 +87,18 @@ pub trait Efm: Sized + Send + 'static {
     }
 
     /// `ed_fm_set_draw_args` and `ed_fm_set_draw_args_v2`.
+    ///
+    /// DCS writes some entries itself before the call, and the DLL's writes there
+    /// are overwritten at the next call: 0-6, 50, 76, 77, 134-136, 324 and 325 at
+    /// every call (324 and 325 with a value that differs at each spawn); 41 after
+    /// each cockpit draw call; 459, 460, 523 and 524 at 50 Hz; and 0, 3, 5, 27, 32,
+    /// 445, 465, 481 and 482 at a spawn's first call \[seen in DCS\] (DCS 2.9.34,
+    /// stock UH-60A shape, a probe tipped about 0.7 rad in bank:
+    /// `fixtures/dcs/draw.log`; `fake::DCS_DRAW_ARGS` and the lists beside it). 460
+    /// adds 0.005 per tick to what the array holds. In an undamaged spawn DCS left
+    /// every other entry as the DLL wrote it; after damage it also ramped 50, 459
+    /// and 99 \[seen in DCS\] (raw log only). The values may depend on the shape, and
+    /// what each entry draws is \[unverified\].
     fn draw_args(&self, _out: &mut DrawArgs<'_>) {}
 
     /// `ed_fm_set_fc3_cockpit_draw_args` and its `_v2`.
