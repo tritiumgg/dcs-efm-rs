@@ -122,7 +122,10 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- is efm-probe with cell 60 (PWD) added to its damage table, and with a position
 -- (pos, at main_gear_pos or nose_gear_pos) and its wheel cell
 -- (collision_shell_name) on each post, as ED's SA342 posts do (read from ED's
--- files); whether this clears the dcs.log errors is [unverified].
+-- files). dcs.log reports no damage-model error for it, its nose post alone
+-- carries load (about a third of the weight) as on efm-probe, and a hot spawn
+-- throws it up at 3.25 m/s by its nose post, as it does efm-probe [seen in DCS
+-- 2.9.34.31370].
 -- efm-probe-noshape is efm-probe-fixed with the cockpit scripts folder
 -- Cockpit/ScriptsNoShape, whose mainpanel_init.lua names no cockpit shape;
 -- entry.lua passes a variant's cockpit field to make_flyable. Whether DCS spawns

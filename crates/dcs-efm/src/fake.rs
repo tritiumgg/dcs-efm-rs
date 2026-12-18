@@ -73,8 +73,10 @@ impl DcsSnapshot {
     /// `uh-60a` shape, whose collision shell has no wheel cells]. On the `MI-24W`
     /// shape, whose shell has them, the probe parked level reported a load on its
     /// nose post only, about a third of its weight, and zeros on the two main posts
-    /// [seen in DCS 2.9.34.31370: `refuel-stop.log`]; what carries the rest of the
-    /// weight is \[unverified\].
+    /// [seen in DCS 2.9.34.31370: `refuel-stop.log`]. A type on that shape with no
+    /// damage-model errors and posts that name their position and wheel cell
+    /// reported the same split hot-started at rest [seen in DCS 2.9.34.31370:
+    /// `fixed-hot.log`]; what carries the rest of the weight is \[unverified\].
     pub const AT_REST: Self = Self {
         surface: (0.0, 0.0, 1, [0.0, 1.0, 0.0]),
         mass: (1000.0, [0.0, 0.0, 0.0], [1000.0, 2000.0, 3000.0]),
