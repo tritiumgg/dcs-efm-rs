@@ -4,7 +4,7 @@
 //! process: this test binary run again, with `REPLAY_LOG` naming the log to replay.
 
 use std::ffi::{CString, c_char};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::ptr::null_mut;
 use std::sync::Mutex;
@@ -20,7 +20,7 @@ use efm_probe::Probe;
 use efm_probe::format::{Schemas, Stamp};
 
 mod common;
-use common::read_log;
+use common::{TempDir, read_log};
 
 static HOST: Host<Probe> = Host::new();
 
@@ -69,15 +69,6 @@ fn child(log: &Path) {
     let home = std::env::var_os("USERPROFILE").unwrap();
     let written = read_log(&Path::new(&home).join(CHILD_LOGS), SPAWNS.len());
     assert_eq!(calls(&written).len(), n);
-}
-
-/// Removes a folder when dropped, so a failed assert leaves nothing behind.
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 #[test]

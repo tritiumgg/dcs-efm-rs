@@ -23,6 +23,7 @@ const LATE: u64 = 3_050;
 #[test]
 fn the_step_profile_widens_the_logged_window() {
     let root = std::env::temp_dir().join(format!("efm-probe-window-{}", std::process::id()));
+    let _root = common::TempDir(root.clone());
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
     std::fs::create_dir_all(&install).unwrap();
     let install_c = CString::new(install.to_str().unwrap()).unwrap();
@@ -42,7 +43,6 @@ fn the_step_profile_widens_the_logged_window() {
     }
 
     let text = common::read_log(&root.join("Saved Games/DCS/Logs"), 2);
-    std::fs::remove_dir_all(&root).unwrap();
     assert!(!text.contains("\nX,"), "lines were dropped");
 
     // Per spawn: the frame of its configure, then its get_param calls in frame LATE

@@ -1,6 +1,6 @@
 //! Code shared by the probe's tests.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Longest a test waits for the probe's writer. The writer swaps buffers every
@@ -31,5 +31,15 @@ pub fn read_log(logs: &Path, releases: usize) -> String {
             logs.display()
         );
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Removes a folder when dropped, so a failed assert or a timeout leaves nothing
+/// behind.
+pub struct TempDir(pub PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }

@@ -58,6 +58,7 @@ fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 #[test]
 fn the_probe_logs_every_call_losslessly_without_allocating() {
     let root = std::env::temp_dir().join(format!("efm-probe-test-{}", std::process::id()));
+    let _root = common::TempDir(root.clone());
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
     std::fs::create_dir_all(&install).unwrap();
     let install_c = CString::new(install.to_str().unwrap()).unwrap();
@@ -99,7 +100,6 @@ fn the_probe_logs_every_call_losslessly_without_allocating() {
     assert_eq!(COUNT.with(Cell::get), 0, "allocations after configure");
 
     let text = common::read_log(&root.join("Saved Games/DCS/Logs"), 1);
-    std::fs::remove_dir_all(&root).unwrap();
 
     let lines: Vec<&str> = text.lines().collect();
     let h = lines[0];

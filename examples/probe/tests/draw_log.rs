@@ -49,6 +49,7 @@ fn install(root: &Path) -> CString {
 fn draw_args_are_logged_and_marked() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::env::temp_dir().join(format!("efm-probe-draw-{}", std::process::id()));
+    let _root = common::TempDir(root.clone());
     let install_c = install(&root);
     let snap = DcsSnapshot::AT_REST;
 
@@ -85,7 +86,6 @@ fn draw_args_are_logged_and_marked() {
     dcs.release();
 
     let text = common::read_log(&root.join("Saved Games/DCS/Logs"), 2);
-    std::fs::remove_dir_all(&root).unwrap();
     assert!(!text.contains("\nX,"), "lines were dropped");
     let mut spawn = None::<usize>;
     let mut draws: Vec<Draw> = Vec::new();
