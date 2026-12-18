@@ -121,9 +121,9 @@ end
 -- efm-probe-noshape is efm-probe-fixed with the cockpit scripts folder
 -- Cockpit/ScriptsNoShape, whose mainpanel_init.lua names no cockpit shape;
 -- entry.lua passes a variant's cockpit field to make_flyable. Whether DCS spawns
--- it is [unverified]. Shape and
--- wreck names are stock names in DCS's base install, Bazar/World/Shapes (read from
--- ED's files), not test values.
+-- it is [unverified].
+-- Shape and wreck names are stock names in DCS's base install,
+-- Bazar/World/Shapes (read from ED's files), not test values.
 PROBE_VARIANTS =
 {
 	{
