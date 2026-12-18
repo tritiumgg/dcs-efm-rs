@@ -29,6 +29,26 @@ local function probe_wheel(arg_post, arg_amortizer)
 	}
 end
 
+-- Damage cells, in the numeric form of ED's Ka-50 and SA342 definitions:
+-- [cell id] = {critical_damage = n, ...}. The ids are DCS's own, from damage_cells in
+-- DCS's Scripts/Aircrafts/_Common/Damage.lua (read from ED's files) [unverified].
+-- ED's OH-58D blade cells declare droppable = true and droppable_shape (read from
+-- ED's files); that a failed cell then drops that shape, and that DCS drops the
+-- stock "uh-60-tail" shape from the probe, are [unverified].
+local PROBE_DAMAGE =
+{
+	[0]  = {critical_damage = 5}, -- NOSE_CENTER; test value
+	[3]  = {critical_damage = 5}, -- COCKPIT; test value
+	[9]  = {critical_damage = 5}, -- FUSELAGE_LEFT_SIDE; test value
+	[11] = {critical_damage = 5}, -- ENGINE_L; test value
+	[55] = {critical_damage = 5, droppable = true, droppable_shape = "uh-60-tail"}, -- TAIL; test value; a stock shape name, not a test value
+	[63] = {critical_damage = 5}, -- ROTOR; test value
+	[65] = {critical_damage = 5}, -- BLADE_1_CENTER; test value
+	[83] = {critical_damage = 5}, -- WHEEL_F; test value
+	[84] = {critical_damage = 5}, -- WHEEL_L; test value
+	[85] = {critical_damage = 5}, -- WHEEL_R; test value
+}
+
 -- The EFM table make_flyable takes. entry.lua adds its first two items, the
 -- plugin id and the DLL name, as ED's entry.lua files do.
 PROBE_FM =
@@ -166,7 +186,7 @@ local probe =
 	Pylons         = {},
 	Tasks          = {aircraft_task(Transport)},
 	DefaultTask    = aircraft_task(Transport),
-	Damage         = {},
+	Damage         = PROBE_DAMAGE,
 
 	input_profile_entry = "efm-probe",
 }
