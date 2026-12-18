@@ -182,26 +182,25 @@ test(DETACH_FIXED .. "'s start script logs each second, with and without the uni
 	assert(logs[3] == "EFMPROBE TAIL t=3.875 unit=none", "line with no unit found: " .. tostring(logs[3]))
 end)
 
--- Checks that a mission's .miz holds the mission and dictionary files of its src
--- folder.
-local function assert_miz_matches_src(n)
-	for _, entry in ipairs({"mission", "l10n/DEFAULT/dictionary"}) do
-		local p = assert(io.popen("unzip -p " .. shell_quote(MOD_DIR .. "/Missions/" .. n .. ".miz") .. " " .. entry))
-		local packed = p:read("*a")
-		p:close()
-		local f = assert(io.open(mission_src(n) .. "/" .. entry, "rb"))
-		local src = f:read("*a")
-		f:close()
-		assert(packed == src, n .. ".miz's " .. entry .. " differs from src")
-	end
+-- Checks that a mission's .miz holds the dictionary of its src folder. run.lua
+-- checks the mission file.
+local function assert_miz_dictionary(n)
+	local entry = "l10n/DEFAULT/dictionary"
+	local p = assert(io.popen("unzip -p " .. shell_quote(MOD_DIR .. "/Missions/" .. n .. ".miz") .. " " .. entry))
+	local packed = p:read("*a")
+	p:close()
+	local f = assert(io.open(mission_src(n) .. "/" .. entry, "rb"))
+	local src = f:read("*a")
+	f:close()
+	assert(packed == src, n .. ".miz's dictionary differs from src")
 end
 
 do
 	local p = assert(io.popen("find " .. shell_quote(MOD_DIR .. "/Missions/src") .. " -mindepth 1 -maxdepth 1 -type d"))
 	for dir in p:lines() do
 		local n = dir:match("[^/]*$")
-		test(n .. ".miz holds the src mission and dictionary", function()
-			assert_miz_matches_src(n)
+		test(n .. ".miz holds the src dictionary", function()
+			assert_miz_dictionary(n)
 		end)
 	end
 	p:close()

@@ -5,12 +5,10 @@
 //!   `efm-probe-fixed`, whose damage table lists every cell of the shape's collision
 //!   shell and whose posts each name a position (`pos`) and their wheel cell
 //!   (`collision_shell_name`). The probe adds no force.
-//! - `fixtures/dcs/refuel-stop.log`: `probe-cold-refuel`, a parked cold start of
-//!   `efm-probe`, whose posts name a wheel cell (`damage_element`) but no position
-//!   or shell cell, and whose damage table lacks cell 60 (`PWD`).
 //! - `fixtures/dcs/contact.log`: `probe-hot-contact`, a hot start of `efm-probe`
 //!   with the probe's contact profile, which pushes up with half the weight from
-//!   the first frame.
+//!   the first frame. Its posts name a wheel cell (`damage_element`) but no
+//!   position or shell cell, and its damage table lacks cell 60 (`PWD`).
 //!
 //! Frames count from the spawn's `ed_fm_configure`.
 
@@ -143,12 +141,9 @@ fn the_fixed_type_rests_on_its_nose_post_only_as_the_old_type_did() {
     let share = 3_264.562_874_791_239_7 / (MASS * dcs_efm::axes::G);
     assert!((0.33..0.34).contains(&share), "{share}");
 
-    // The old type, parked cold: the same split, within 1 % on the nose post.
-    let old = posts(&calls("refuel-stop.log"));
-    let old_nose = old.iter().find(|q| q.0 > 1 && q.1 == 0).unwrap().2[1];
-    assert_eq!(old_nose, 3_285.744_708_393_039_7);
-    assert!((old_nose / 3_264.562_874_791_239_7 - 1.0).abs() < 0.01);
-    assert!(old.iter().all(|q| q.1 == 0 || q.2 == [0.0; 9]));
+    // The old type, parked cold, splits the load the same way, with 3,285.7 N on
+    // the nose post (`refuel-stop.log`), pinned by
+    // `on_the_mi_24w_shape_only_the_nose_post_reports_a_load` in `fake_order.rs`.
 }
 
 #[test]
