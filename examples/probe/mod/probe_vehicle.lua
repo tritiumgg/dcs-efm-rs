@@ -91,6 +91,11 @@ for _, c in ipairs(MI24W_SHELL_CELLS) do
 	MI24W_FIXED_CELLS[#MI24W_FIXED_CELLS + 1] = c
 end
 
+-- efm-probe-detach's damage table on the fixed cells, with draw argument 81 on
+-- the TAIL cell (55), as ED's Mi-24P TAIL cell has (read from ED's files).
+local FIXED_DETACH_DAMAGE = probe_damage(MI24W_FIXED_CELLS, "mi-24v-tail", 100, 0.5) -- test values: strong cells, a weak tail
+FIXED_DETACH_DAMAGE[55].args = {81}
+
 -- The vehicle types, all flown by efm_probe.dll. On the uh-60a shape, with posts
 -- that name cells 83-85, which that shape's collision shell does not have, and
 -- damage cells 0, 65 and 83-85, which it does not have either, the probe tips over
@@ -125,6 +130,10 @@ end
 -- efm-probe-nowave is efm-probe-fixed whose rotor sound_name names the sdef
 -- EfmProbeNoWave, whose wave names a file the mod does not ship. Whether DCS
 -- logs the missing wave, or spawns the type, is [unverified].
+-- efm-probe-fixed-detach is efm-probe-fixed with efm-probe-detach's damage
+-- table and life, cell 60 (PWD) included, and with args = {81} on the TAIL cell
+-- (55), as ED's Mi-24P TAIL cell has (read from ED's files). Whether DCS then
+-- sets draw argument 81 when the tail fails is [unverified].
 -- Shape and wreck names are stock names in DCS's base install,
 -- Bazar/World/Shapes (read from ED's files), not test values.
 PROBE_VARIANTS =
@@ -242,6 +251,23 @@ PROBE_VARIANTS =
 			probe_wheel(0, 1, 83), -- test value: nose wheel, draw args 0 and 1; cell 83, FRONT_WHEEL in the shell
 			probe_wheel(5, 6, 84), -- test value: left wheel, draw args 5 and 6; cell 84, LEFT_WHEEL in the shell
 			probe_wheel(3, 4, 85), -- test value: right wheel, draw args 3 and 4; cell 85, RIGHT_WHEEL in the shell
+		},
+	},
+	{
+		name          = "efm-probe-fixed-detach",
+		display_name  = "EFM Probe Fixed Detach",
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		damage        = FIXED_DETACH_DAMAGE,
+		life          = 100, -- test value
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
+		-- pos repeats the gear positions above; the left wheel mirrors main_gear_pos.
+		suspension    =
+		{
+			probe_wheel(0, 1, 83, {collision_shell_name = "FRONT_WHEEL", pos = {3.0, -1.0, 0.0}}), -- pos: test value, m
+			probe_wheel(5, 6, 84, {collision_shell_name = "LEFT_WHEEL", pos = {-1.0, -1.0, -1.0}}), -- pos: test value, m
+			probe_wheel(3, 4, 85, {collision_shell_name = "RIGHT_WHEEL", pos = {-1.0, -1.0, 1.0}}), -- pos: test value, m
 		},
 	},
 }

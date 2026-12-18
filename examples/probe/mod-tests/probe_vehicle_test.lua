@@ -244,3 +244,37 @@ test("every sdef but EfmProbeNoWave names a wave the mod ships", function()
 	p:close()
 	assert(n > 0, "no other sdef")
 end)
+
+test("efm-probe-fixed-detach is efm-probe-fixed with efm-probe-detach's damage strengths and life", function()
+	local v = assert(variant("efm-probe-fixed-detach"), "no variant efm-probe-fixed-detach")
+	local f = assert_like_fixed(v)
+	assert(v.cockpit == f.cockpit, "cockpit " .. tostring(v.cockpit))
+	local d = assert(variant("efm-probe-detach"), "no variant efm-probe-detach")
+	assert(v.life == d.life, "life " .. tostring(v.life))
+	for id, cell in pairs(v.damage) do
+		local want = d.damage[id] or d.damage[0] -- cell 60 is not in efm-probe-detach; it gets the strength of the other cells
+		assert(cell.critical_damage == want.critical_damage, "cell " .. id .. " critical_damage " .. tostring(cell.critical_damage))
+	end
+	assert(v.damage[55].droppable == true and v.damage[55].droppable_shape == d.damage[55].droppable_shape, "tail cell is not droppable as efm-probe-detach's")
+	local t = assert(added("efm-probe-fixed-detach"), "add_aircraft did not get efm-probe-fixed-detach")
+	assert(t.sound_name == added("efm-probe-fixed").sound_name, "sound_name " .. tostring(t.sound_name))
+end)
+
+test("efm-probe-fixed-detach's TAIL cell has draw argument 81, as ED's Mi-24P TAIL cell", function()
+	local v = assert(variant("efm-probe-fixed-detach"), "no variant efm-probe-fixed-detach")
+	local args = v.damage[55].args
+	assert(type(args) == "table" and #args == 1 and args[1] == 81, "cell 55 args " .. tostring(args and table.concat(args, ",")))
+	for id, cell in pairs(v.damage) do
+		assert(id == 55 or cell.args == nil, "cell " .. id .. " has args")
+	end
+end)
+
+test("no other type's damage cells have args", function()
+	for _, v in ipairs(PROBE_VARIANTS) do
+		if v.name ~= "efm-probe-fixed-detach" then
+			for id, cell in pairs(v.damage) do
+				assert(cell.args == nil, v.name .. " cell " .. id .. " has args")
+			end
+		end
+	end
+end)
