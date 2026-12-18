@@ -30,6 +30,11 @@ declare_plugin(self_ID,
 	},
 })
 
+-- Mounts the mod's Sounds folder, so the sound names in probe_vehicle.lua resolve
+-- to its sdef files, as other modules' entry.lua files do (read from ED's files)
+-- [unverified]. Whether DCS mounts it without this call is [unverified].
+mount_vfs_sound_path(current_mod_path .. "/Sounds")
+
 dofile(current_mod_path .. "/probe_vehicle.lua")
 PROBE_FM[1] = self_ID
 PROBE_FM[2] = "efm_probe"

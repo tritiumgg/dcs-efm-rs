@@ -1,0 +1,9 @@
+-- The probe's rotor sound, named by sound_name in probe_vehicle.lua. The keys
+-- follow ED's sdef files, such as SA342Rotor.sdef (read from ED's files)
+-- [unverified].
+-- The wave is 1 s of silence made for this mod with ffmpeg 9.0.1:
+-- ffmpeg -f lavfi -i anullsrc=r=44100:cl=mono -t 1 -c:a vorbis -strict experimental -ac 2 -fflags +bitexact -flags:a +bitexact -map_metadata -1 EfmProbeSilence.ogg
+wave         = "Effects/Aircrafts/Engines/EfmProbeSilence"
+inner_radius = 10.0 -- test value, m
+outer_radius = 100.0 -- test value, m
+gain         = 1.0 -- test value

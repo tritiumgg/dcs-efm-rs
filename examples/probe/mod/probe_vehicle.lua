@@ -101,6 +101,10 @@ local probe =
 	blade_chord    = 0.3, -- test value, m
 	rotor_RPM      = 400, -- test value, rpm
 	rotor_MOI      = 1000, -- test value, kg m^2
+	-- The rotor and engine sounds, in the form of ED's SA342 and OH-58D definitions:
+	-- each names Sounds/sdef/<name>.sdef of the mod (read from ED's files)
+	-- [unverified]. Which parameters DCS reads to drive them is [unverified].
+	sound_name     = "Aircrafts/Engines/EfmProbeRotor",
 	rotor_pos      = {0.0, 2.0, 0.0}, -- test value, m
 	engines_count  = 1, -- test value
 	thrust_correction = 1.0, -- test value
@@ -174,6 +178,7 @@ local probe =
 		SFC_k          = {0, 0, 0.5}, -- test value
 		power_RPM_k    = {0, 0, 1}, -- test value
 		power_RPM_min  = 10, -- test value
+		sound_name     = "Aircrafts/Engines/EfmProbeEngine",
 	},
 
 	HumanRadio =

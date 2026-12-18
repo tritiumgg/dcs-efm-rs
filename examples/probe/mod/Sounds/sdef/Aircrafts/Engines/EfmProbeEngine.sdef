@@ -1,0 +1,8 @@
+-- The probe's engine sound, named by sound_name in probe_vehicle.lua. The keys
+-- follow ED's sdef files, such as SA342Rotor.sdef (read from ED's files)
+-- [unverified]. The wave is the silent file of EfmProbeRotor.sdef, whose comment
+-- says how it was made.
+wave         = "Effects/Aircrafts/Engines/EfmProbeSilence"
+inner_radius = 10.0 -- test value, m
+outer_radius = 100.0 -- test value, m
+gain         = 1.0 -- test value
