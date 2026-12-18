@@ -310,7 +310,7 @@ local EXPLODE_ALT = "probe-hot-explode-alt"
 -- The ground height H at both blast zones: the surface height the probe logged
 -- at the Kutaisi parking spot of probe-cold-refuel (ed_fm_set_surface h,
 -- 45.010047912597656 m, fixtures/dcs/refuel.log line 1019), rounded to whole
--- metres. The mission's start script logs land.getHeight at each zone to confirm
+-- meters. The mission's start script logs land.getHeight at each zone to confirm
 -- it in DCS.
 local EXPLODE_ALT_H = 45
 
@@ -424,7 +424,7 @@ test(EXPLODE_ALT .. "'s start script logs each zone's ground, each death and eac
 	local chunk = assert(loadstring(s, EXPLODE_ALT .. " start script"))
 	local zones = {}
 	for _, z in pairs(m.triggers.zones) do
-		-- trigger.misc.getZone gives point as x, height, z, the map's y as z.
+		-- trigger.misc.getZone gives point as x, height, z, the map's y as z [unverified].
 		zones[z.name] = {point = {x = z.x, y = 0, z = z.y}, radius = z.radius}
 	end
 	local heights = {["Zone A"] = 45.0125, ["Zone B"] = 44.5}
