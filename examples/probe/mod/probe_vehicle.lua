@@ -55,17 +55,6 @@ local function probe_damage(cells, tail_shape, strength, tail_strength)
 	return t
 end
 
--- The default type's cells. With them, dcs.log reports for each spawn "No cell for
--- property records FRONT BLADE_1_CENTER FRONT_WHEEL LEFT_WHEEL RIGHT_WHEEL" and
--- "Corrupt damage model" [seen in DCS 2.9.34.31370]: cells 0, 65 and 83-85 are not
--- in the uh-60a collision shell.
-local DEFAULT_CELLS =
-{
-	{0, "NOSE_CENTER"}, {3, "COCKPIT"}, {9, "FUSELAGE_LEFT_SIDE"}, {11, "ENGINE_L"},
-	{55, "TAIL"}, {63, "ROTOR"}, {65, "BLADE_1_CENTER"},
-	{83, "FRONT_WHEEL"}, {84, "LEFT_WHEEL"}, {85, "RIGHT_WHEEL"},
-}
-
 -- Every cell name in the collision shell of the stock uh-60a shape
 -- (uh-60a_collision.edm, named in uh-60a.lods), with its id in Damage.lua (read
 -- from ED's files).
@@ -94,40 +83,46 @@ local MI24W_SHELL_CELLS =
 	{84, "LEFT_WHEEL"}, {85, "RIGHT_WHEEL"},
 }
 
--- The vehicle types, all flown by efm_probe.dll. The default type tips over at
--- every ground spawn: it rolls to about 0.71 rad within 2 s while the probe adds no
--- ground force, and every ed_fm_suspension_feedback call reports zeros [seen in DCS
--- 2.9.34.31370]. Its posts name cells 83-85, which its shape's collision shell does
--- not have, so DCS may build no post and let the shell rest on the ground
--- [unverified]. The other two types are candidates for a probe that stays level:
--- efm-probe-wheels flies a stock shape whose collision shell has the wheel cells
--- 83-85 that its posts name (read from ED's files), as ED's AH-64D posts name wheel
--- cells (read from ED's files); efm-probe-shell keeps the uh-60a shape and names a cell of its collision
--- shell and a position on each post, as ED's SA342 posts do (read from ED's files).
--- Each has a damage table of exactly its shell's cells. efm-probe-detach is
--- efm-probe-wheels with a damage table for a tail that fails first: every cell
--- critical_damage 100 and the TAIL cell (55) 0.5, and life 100 in place of 10 (all
--- test values), so a small blast meant for the tail boom (7 m behind the probe, a
--- test value, [unverified]) may drop the tail before the probe dies [unverified]. Whether a shape on which the probe stays level is the
--- MI-24W or the uh-60a is [unverified]; if it is the uh-60a, efm-probe-detach
--- needs efm-probe-shell's shape, posts and cells. Shape and wreck names are
--- stock names in DCS's base install, Bazar/World/Shapes (read from ED's files), not
--- test values.
+-- The vehicle types, all flown by efm_probe.dll. On the uh-60a shape, with posts
+-- that name cells 83-85, which that shape's collision shell does not have, and
+-- damage cells 0, 65 and 83-85, which it does not have either, the probe tips over
+-- at every ground spawn: it rolls to about 0.71 rad within 2 s while the probe adds
+-- no ground force, and every ed_fm_suspension_feedback call reports zeros [seen in
+-- DCS 2.9.34.31370]. efm-probe-shell keeps the uh-60a shape and
+-- names a cell of its collision shell and a position on each post, as ED's SA342
+-- posts do (read from ED's files); it turns over within 10 s of a ground spawn
+-- [seen in DCS 2.9.34.31370]. The default type, efm-probe, and efm-probe-wheels
+-- fly a stock shape whose collision shell has the wheel cells 83-85 that their
+-- posts name (read from ED's files), as ED's AH-64D posts name wheel cells (read
+-- from ED's files); efm-probe-wheels holds a roll of 0.016 rad from 5 s after a
+-- ground spawn, with load reported on the nose post only [seen in DCS
+-- 2.9.34.31370]. Each type in PROBE_VARIANTS has a damage table of exactly its
+-- shell's cells. With the
+-- MI-24W cells, dcs.log reports "No property record for cell "PWD"" and "Corrupt
+-- damage model" [seen in DCS 2.9.34.31370]. efm-probe-detach is efm-probe-wheels
+-- with a damage table for a tail that fails first: every cell critical_damage 100
+-- and the TAIL cell (55) 0.5, and life 100 in place of 10 (all test values), so a
+-- small blast meant for the tail boom (7 m behind the probe, a test value,
+-- [unverified]) may drop the tail before the probe dies. In probe-hot-detach the
+-- TAIL cell went to 0 at the third blast and the probe lived [seen in DCS
+-- 2.9.34.31370]; that the shape's tail detached is [unverified]. Shape and
+-- wreck names are stock names in DCS's base install, Bazar/World/Shapes (read from
+-- ED's files), not test values.
 PROBE_VARIANTS =
 {
 	{
 		name          = "efm-probe",
 		display_name  = "EFM Probe",
-		shape         = "uh-60a", -- DCS draws it for the probe [seen in DCS 2.9.33]
-		wreck         = "uh-60a-oblomok",
-		damage        = probe_damage(DEFAULT_CELLS, "uh-60-tail"),
-		main_gear_pos = {1.0, -1.0, 1.0}, -- test value, m
-		nose_gear_pos = {-7.0, -1.0, 0.0}, -- test value, m (tail wheel)
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		damage        = probe_damage(MI24W_SHELL_CELLS, "mi-24v-tail"),
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
 		suspension    =
 		{
-			probe_wheel(0, 1, 83), -- test value: tail wheel, draw args 0 and 1; cell 83 is DCS's FRONT_WHEEL
-			probe_wheel(5, 6, 84), -- test value: left wheel, draw args 5 and 6; cell 84 is DCS's LEFT_WHEEL
-			probe_wheel(3, 4, 85), -- test value: right wheel, draw args 3 and 4; cell 85 is DCS's RIGHT_WHEEL
+			probe_wheel(0, 1, 83), -- test value: nose wheel, draw args 0 and 1; cell 83, FRONT_WHEEL in the shell
+			probe_wheel(5, 6, 84), -- test value: left wheel, draw args 5 and 6; cell 84, LEFT_WHEEL in the shell
+			probe_wheel(3, 4, 85), -- test value: right wheel, draw args 3 and 4; cell 85, RIGHT_WHEEL in the shell
 		},
 	},
 	{
