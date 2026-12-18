@@ -304,3 +304,189 @@ test("probe-cold-refuel stays on efm-probe with 50 kg of fuel", function()
 	assert(u.type == "efm-probe", "type " .. tostring(u.type))
 	assert(u.payload.fuel == 50, "fuel " .. tostring(u.payload.fuel))
 end)
+
+local EXPLODE_ALT = "probe-hot-explode-alt"
+
+-- The ground height H at both blast zones: the surface height the probe logged
+-- at the Kutaisi parking spot of probe-cold-refuel (ed_fm_set_surface h,
+-- 45.010047912597656 m, fixtures/dcs/refuel.log line 1019), rounded to whole
+-- metres. The mission's start script logs land.getHeight at each zone to confirm
+-- it in DCS.
+local EXPLODE_ALT_H = 45
+
+-- The static object of a mission's static group named n.
+local function static_unit(mission, n)
+	for _, side in pairs(mission.coalition) do
+		for _, country in pairs(side.country or {}) do
+			for _, group in pairs((country.static or {}).group or {}) do
+				if group.name == n then
+					assert(#group.units == 1, n .. " has " .. #group.units .. " units")
+					return group.units[1], group
+				end
+			end
+		end
+	end
+	error("no static group " .. n)
+end
+
+local function zone_named(mission, n)
+	for i, z in pairs(mission.triggers.zones) do
+		if z.name == n then
+			return i, z
+		end
+	end
+	error("no zone " .. n)
+end
+
+test(EXPLODE_ALT .. " is t6-probe-hot with its own probe name", function()
+	local m = load_global(mission_src(EXPLODE_ALT) .. "/mission", "mission")
+	local t = load_global(mission_src("t6-probe-hot") .. "/mission", "mission")
+	local u, tu = only_unit(m), only_unit(t)
+	assert(u.type == "efm-probe", "type " .. tostring(u.type))
+	assert(u.name == "Probe Hot Explode Alt", "name " .. tostring(u.name))
+	for _, k in ipairs({"x", "y", "heading", "alt", "alt_type"}) do
+		assert(u[k] == tu[k], "unit " .. k .. " " .. tostring(u[k]))
+	end
+	assert(u.payload.fuel == tu.payload.fuel, "fuel " .. tostring(u.payload.fuel))
+	local p = m.coalition.blue.country[1].helicopter.group[1].route.points[1]
+	assert(p.type == "TakeOffGroundHot", "point type " .. tostring(p.type))
+	assert(m.theatre == t.theatre, "theatre " .. tostring(m.theatre))
+end)
+
+test(EXPLODE_ALT .. " has a stock static at each zone's center, far from the probe", function()
+	local m = load_global(mission_src(EXPLODE_ALT) .. "/mission", "mission")
+	local u = only_unit(m)
+	local _, za = zone_named(m, "Zone A")
+	local _, zb = zone_named(m, "Zone B")
+	assert(math.sqrt((za.x - zb.x) ^ 2 + (za.y - zb.y) ^ 2) >= 100, "zones under 100 m apart")
+	-- Beside probe-cold-refuel's parking spot, where H was logged.
+	local c = only_unit(load_global(mission_src("probe-cold-refuel") .. "/mission", "mission"))
+	for n, z in pairs({A = za, B = zb}) do
+		assert(z.radius == 1, "zone " .. n .. " radius " .. tostring(z.radius))
+		local d = math.sqrt((z.x - c.x) ^ 2 + (z.y - c.y) ^ 2)
+		assert(d >= 100 and d <= 300, "zone " .. n .. " is " .. d .. " m from the parking spot")
+		assert(math.sqrt((z.x - u.x) ^ 2 + (z.y - u.y) ^ 2) > 10000, "zone " .. n .. " within 10 km of the probe")
+		local s, g = static_unit(m, "Static " .. n)
+		assert(s.name == "Static " .. n, "static name " .. tostring(s.name))
+		-- A stock unarmed ground vehicle, as a static object (test choice).
+		assert(s.type == "Hummer" and s.category == "Unarmed", "static " .. n .. " " .. tostring(s.type))
+		assert(s.x == z.x and s.y == z.y and g.x == z.x and g.y == z.y, "static " .. n .. " is not at its zone's center")
+		assert(g.dead == false, "static " .. n .. " starts dead")
+	end
+end)
+
+test(EXPLODE_ALT .. " blasts zone A at altitude 1 and zone B at H + 1", function()
+	local m = load_global(mission_src(EXPLODE_ALT) .. "/mission", "mission")
+	local want = {
+		["Zone A"] = {seconds = 10, altitude = 1},
+		["Zone B"] = {seconds = 20, altitude = EXPLODE_ALT_H + 1},
+	}
+	local blasts = 0
+	for i, rule in pairs(m.trigrules) do
+		local a = rule.actions[1]
+		if a.predicate == "a_explosion" then
+			blasts = blasts + 1
+			assert(#rule.actions == 1, "blast " .. i .. " has " .. #rule.actions .. " actions")
+			local z = assert(m.triggers.zones[a.zone], "blast " .. i .. " names no zone")
+			local w = assert(want[z.name], "blast " .. i .. " in zone " .. tostring(z.name))
+			want[z.name] = nil
+			assert(rule.predicate == "triggerOnce" and rule.rules[1].predicate == "c_time_after", "blast " .. i .. " is not a one-time timed trigger")
+			assert(rule.rules[1].seconds == w.seconds, "blast " .. i .. " at " .. tostring(rule.rules[1].seconds) .. " s")
+			assert(a.altitude == w.altitude, "blast " .. i .. " altitude " .. tostring(a.altitude))
+			-- 10, the smallest volume of probe-hot-damage, a test value.
+			assert(a.volume == 10, "blast " .. i .. " volume " .. tostring(a.volume))
+			local call = string.format("a_explosion(%d, %d, %d); mission.trig.func[%d]=nil;", a.zone, a.altitude, a.volume, i)
+			assert(m.trig.actions[i] == call, "trig.actions[" .. i .. "] " .. tostring(m.trig.actions[i]))
+			assert(m.trig.conditions[i] == "return(c_time_after(" .. w.seconds .. ") )", "trig.conditions[" .. i .. "]")
+			assert(m.trig.func[i] == "if mission.trig.conditions[" .. i .. "]() then mission.trig.actions[" .. i .. "]() end", "trig.func[" .. i .. "]")
+		end
+	end
+	assert(blasts == 2, blasts .. " blasts")
+end)
+
+test(EXPLODE_ALT .. " has a start script that logs ground heights, deaths and life", function()
+	local dir = mission_src(EXPLODE_ALT)
+	local m = load_global(dir .. "/mission", "mission")
+	local scripts = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))
+	assert(#scripts == 1, #scripts .. " start scripts")
+	local s = scripts[1]
+	assert(s:find("land.getHeight(", 1, true), "script does not name land.getHeight")
+	assert(s:find("S_EVENT_DEAD", 1, true), "script does not name S_EVENT_DEAD")
+	assert(s:find("EFMPROBE BOOM", 1, true), "script does not log EFMPROBE BOOM")
+end)
+
+-- Runs the start script with stubs of the DCS mission scripting calls it makes,
+-- and checks the lines it logs.
+test(EXPLODE_ALT .. "'s start script logs each zone's ground, each death and each static's life", function()
+	local dir = mission_src(EXPLODE_ALT)
+	local m = load_global(dir .. "/mission", "mission")
+	local s = start_scripts(m, load_global(dir .. "/l10n/DEFAULT/dictionary", "dictionary"))[1]
+	local chunk = assert(loadstring(s, EXPLODE_ALT .. " start script"))
+	local zones = {}
+	for _, z in pairs(m.triggers.zones) do
+		-- trigger.misc.getZone gives point as x, height, z, the map's y as z.
+		zones[z.name] = {point = {x = z.x, y = 0, z = z.y}, radius = z.radius}
+	end
+	local heights = {["Zone A"] = 45.0125, ["Zone B"] = 44.5}
+	local logs, handlers, scheduled, clock = {}, {}, {}, 0
+	local statics = {
+		["Static A"] = {isExist = function() return true end, getLife = function() return 3 end},
+	}
+	local DEAD = 8
+	setfenv(chunk, {
+		string = string,
+		tostring = tostring,
+		ipairs = ipairs,
+		pcall = pcall,
+		env = {info = function(l) logs[#logs + 1] = l end},
+		land = {
+			getHeight = function(p)
+				assert(p.z == nil, "land.getHeight takes x and z as x and y")
+				for n, z in pairs(zones) do
+					if p.x == z.point.x and p.y == z.point.z then
+						return heights[n]
+					end
+				end
+				error("land.getHeight away from a zone center")
+			end,
+		},
+		trigger = {misc = {getZone = function(n) return zones[n] end}},
+		world = {
+			event = {S_EVENT_DEAD = DEAD},
+			addEventHandler = function(h) handlers[#handlers + 1] = h end,
+		},
+		StaticObject = {getByName = function(n) return statics[n] end},
+		timer = {
+			getTime = function() return clock end,
+			scheduleFunction = function(fn, a, t) scheduled[#scheduled + 1] = {fn = fn, arg = a, t = t} end,
+		},
+	})
+	chunk()
+	assert(#handlers == 1, #handlers .. " event handlers")
+	assert(#scheduled == 2 and scheduled[1].t == 15 and scheduled[2].t == 25, "life checks are not at 15 s and 25 s")
+	local h = handlers[1]
+	clock = 10.03125
+	h:onEvent({id = 1, initiator = {getName = function() return "Other" end}}) -- not S_EVENT_DEAD
+	h:onEvent({id = DEAD, initiator = {getName = function() return "Static A" end}})
+	clock = 12.5
+	h:onEvent({id = DEAD})
+	clock = 15
+	assert(scheduled[1].fn(scheduled[1].arg, 15) == nil, "the life check repeats")
+	assert(logs[1] == "EFMPROBE BOOM t=0.000 zone=Zone A ground=45.01", "line " .. tostring(logs[1]))
+	assert(logs[2] == "EFMPROBE BOOM t=0.000 zone=Zone B ground=44.50", "line " .. tostring(logs[2]))
+	assert(logs[3] == "EFMPROBE BOOM t=10.031 dead=Static A", "dead line " .. tostring(logs[3]))
+	assert(logs[4] == "EFMPROBE BOOM t=12.500 dead=none", "dead line with no initiator " .. tostring(logs[4]))
+	assert(logs[5] == "EFMPROBE BOOM t=15.000 static=Static A life=3", "life line " .. tostring(logs[5]))
+	assert(logs[6] == "EFMPROBE BOOM t=15.000 static=Static B life=none", "life line of a missing static " .. tostring(logs[6]))
+	assert(#logs == 6, #logs .. " lines")
+end)
+
+test(EXPLODE_ALT .. ".miz holds the src dictionary", function()
+	assert_miz_dictionary(EXPLODE_ALT)
+end)
+
+test("t6-probe-hot stays without triggers, zones or statics", function()
+	local m = load_global(mission_src("t6-probe-hot") .. "/mission", "mission")
+	assert(next(m.trigrules) == nil and next(m.triggers.zones) == nil, "t6-probe-hot has a trigger or zone")
+	assert(m.coalition.blue.country[1].static == nil, "t6-probe-hot has a static")
+end)
