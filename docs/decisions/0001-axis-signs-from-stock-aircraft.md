@@ -1,7 +1,7 @@
 # ADR 0001: Take DCS axis signs from stock aircraft, not a pilot's hardware
 
 **Date:** 2026-12-16
-**Status:** Accepted
+**Status:** Superseded by [ADR 0009](0009-device-axis-values-follow-the-pilot-setup.md)
 
 ## Context
 
