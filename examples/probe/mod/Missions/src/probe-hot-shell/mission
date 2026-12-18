@@ -291,7 +291,7 @@ mission =
 								["groupId"] = 1,
 								["hidden"] = false,
 								["modulation"] = 0,
-								["name"] = "Probe Hot Post A",
+								["name"] = "Probe Hot Shell",
 								["radioSet"] = false,
 								["route"] =
 								{
@@ -327,12 +327,12 @@ mission =
 										["alt_type"] = "RADIO",
 										["callsign"] = { [1] = 1, [2] = 1, [3] = 1, ["name"] = "Enfield11", },
 										["heading"] = 0,
-										["name"] = "Probe Hot Post A",
+										["name"] = "Probe Hot Shell",
 										["onboard_num"] = "001",
 										["payload"] = { ["chaff"] = 0, ["flare"] = 0, ["fuel"] = 200, ["gun"] = 0, ["pylons"] = {}, },
 										["skill"] = "Player",
 										["speed"] = 0,
-										["type"] = "efm-probe-a",
+										["type"] = "efm-probe-shell",
 										["unitId"] = 1,
 										["x"] = -318000,
 										["y"] = 635800,

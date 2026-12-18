@@ -39,8 +39,8 @@ dofile(current_mod_path .. "/probe_vehicle.lua")
 
 -- make_flyable(type name, cockpit scripts folder, {plugin id, EFM DLL name, ...},
 -- radio menu): the third argument names efm_probe as the vehicle's EFM [seen in DCS 2.9.33].
--- Each post variant is its own type on the same DLL; whether DCS flies more than one
--- type on one EFM DLL is [unverified].
+-- Each vehicle type in PROBE_VARIANTS is flown by the same DLL [seen in DCS
+-- 2.9.34.31370: three types in one session].
 for _, v in ipairs(PROBE_VARIANTS) do
 	v.fm[1] = self_ID
 	v.fm[2] = "efm_probe"

@@ -2,21 +2,20 @@
 -- number here is a made-up round test value, not data of any aircraft. The field
 -- names follow ED's own aircraft definitions in the DCS install (read from ED's files) [unverified].
 
--- Stock shape in DCS's shared shapes folder; no model ships with this mod. DCS draws it for the probe [seen in DCS 2.9.33].
-local SHAPE = "uh-60a" -- a stock shape name; its digits are part of the name, not a test value
-
--- One wheel of the suspension table DCS passes to the EFM's ground model [unverified].
+-- One post of the suspension table DCS passes to the EFM's ground model [unverified].
 -- damage_element links the post to a damage cell id, as in ED's helicopter
 -- suspension tables, FM/Config.lua of the OH-58D, SA342 and AH-64D (read from ED's
--- files) [unverified].
-local function probe_wheel(arg_post, arg_amortizer, damage_element, static_force)
-	return {
+-- files) [unverified]. extra adds fields: SA342's posts also name a cell of the
+-- shape's collision shell (collision_shell_name) and a position (pos) (read from
+-- ED's files).
+local function probe_wheel(arg_post, arg_amortizer, damage_element, extra)
+	local post = {
 		amortizer_min_length                 = 0.0, -- test value
 		amortizer_max_length                 = 0.3, -- test value
 		amortizer_basic_length               = 0.3, -- test value
 		amortizer_spring_force_factor        = 1000000.0, -- test value
 		amortizer_spring_force_factor_rate   = 2.0, -- test value
-		amortizer_static_force               = static_force,
+		amortizer_static_force               = 10000.0, -- test value, N
 		amortizer_reduce_length              = 0.2, -- test value
 		amortizer_direct_damper_force_factor = 10000.0, -- test value
 		amortizer_back_damper_force_factor   = 10000.0, -- test value
@@ -31,54 +30,131 @@ local function probe_wheel(arg_post, arg_amortizer, damage_element, static_force
 		arg_amortizer                        = arg_amortizer,
 		damage_element                       = damage_element,
 	}
+	for k, v in pairs(extra or {}) do
+		post[k] = v
+	end
+	return post
 end
 
 -- Damage cells, in the numeric form of ED's Ka-50 and SA342 definitions:
 -- [cell id] = {critical_damage = n, ...}. The ids are DCS's own, from damage_cells in
--- DCS's Scripts/Aircrafts/_Common/Damage.lua (read from ED's files) [unverified].
--- ED's OH-58D blade cells declare droppable = true and droppable_shape (read from
--- ED's files); that a failed cell then drops that shape, and that DCS drops the
--- stock "uh-60-tail" shape from the probe, are [unverified].
-local PROBE_DAMAGE =
+-- DCS's Scripts/Aircrafts/_Common/Damage.lua (read from ED's files). ED's OH-58D
+-- blade cells declare droppable = true and droppable_shape (read from ED's files);
+-- that a failed cell then drops that shape is [unverified].
+-- cells lists {id, name}; every cell gets critical_damage 5 (a test value), and
+-- the tail cell (55) is droppable as tail_shape.
+local function probe_damage(cells, tail_shape)
+	local t = {}
+	for _, c in ipairs(cells) do
+		t[c[1]] = {critical_damage = 5} -- test value
+	end
+	t[55].droppable = true
+	t[55].droppable_shape = tail_shape
+	return t
+end
+
+-- The default type's cells. With them, dcs.log reports for each spawn "No cell for
+-- property records FRONT BLADE_1_CENTER FRONT_WHEEL LEFT_WHEEL RIGHT_WHEEL" and
+-- "Corrupt damage model" [seen in DCS 2.9.34.31370]: cells 0, 65 and 83-85 are not
+-- in the uh-60a collision shell.
+local DEFAULT_CELLS =
 {
-	[0]  = {critical_damage = 5}, -- NOSE_CENTER; test value
-	[3]  = {critical_damage = 5}, -- COCKPIT; test value
-	[9]  = {critical_damage = 5}, -- FUSELAGE_LEFT_SIDE; test value
-	[11] = {critical_damage = 5}, -- ENGINE_L; test value
-	[55] = {critical_damage = 5, droppable = true, droppable_shape = "uh-60-tail"}, -- TAIL; test value; a stock shape name, not a test value
-	[63] = {critical_damage = 5}, -- ROTOR; test value
-	[65] = {critical_damage = 5}, -- BLADE_1_CENTER; test value
-	[83] = {critical_damage = 5}, -- WHEEL_F; test value
-	[84] = {critical_damage = 5}, -- WHEEL_L; test value
-	[85] = {critical_damage = 5}, -- WHEEL_R; test value
+	{0, "NOSE_CENTER"}, {3, "COCKPIT"}, {9, "FUSELAGE_LEFT_SIDE"}, {11, "ENGINE_L"},
+	{55, "TAIL"}, {63, "ROTOR"}, {65, "BLADE_1_CENTER"},
+	{83, "FRONT_WHEEL"}, {84, "LEFT_WHEEL"}, {85, "RIGHT_WHEEL"},
 }
 
--- The post variants, one vehicle type each, all flown by efm_probe.dll. The probe
--- rolls 28 to 42 degrees within 2 s of a ground spawn with the default posts, while
--- it adds no ground force [seen in DCS 2.9.33.31054: fixtures/dcs/hot.log, cold.log,
--- hot-lift.log]. Variants A and B change the posts to find a set on which it stays
--- level. Which fields place the posts is [unverified]; B moves main_gear_pos.
--- The probe's mass is 1000 kg [seen in DCS 2.9.33.31054: set_current_mass_state in
--- fixtures/dcs/hot.log], so A's static force per post is about a third of its weight.
+-- Every cell name in the collision shell of the stock uh-60a shape
+-- (uh-60a_collision.edm, named in uh-60a.lods), with its id in Damage.lua (read
+-- from ED's files).
+local UH60A_SHELL_CELLS =
+{
+	{3, "COCKPIT"}, {4, "CABIN_LEFT_SIDE"}, {5, "CABIN_RIGHT_SIDE"},
+	{9, "FUSELAGE_LEFT_SIDE"}, {10, "FUSELAGE_RIGHT_SIDE"}, {11, "ENGINE_L"},
+	{12, "ENGINE_R"}, {45, "STABILIZER_L_OUT"}, {46, "STABILIZER_R_OUT"},
+	{55, "TAIL"}, {56, "TAIL_LEFT_SIDE"}, {57, "TAIL_RIGHT_SIDE"}, {63, "ROTOR"},
+	{82, "FUSELAGE_BOTTOM"},
+}
+
+-- Every cell name in the collision shell of the stock MI-24W shape
+-- (mi-24v-collision.edm, named in MI-24W.lods), with its id in Damage.lua (read
+-- from ED's files). It has the three wheel cells 83-85.
+local MI24W_SHELL_CELLS =
+{
+	{0, "NOSE_CENTER"}, {3, "COCKPIT"}, {4, "CABIN_LEFT_SIDE"}, {5, "CABIN_RIGHT_SIDE"},
+	{7, "GUN"}, {9, "FUSELAGE_LEFT_SIDE"}, {10, "FUSELAGE_RIGHT_SIDE"},
+	{11, "ENGINE_L"}, {12, "ENGINE_R"}, {23, "WING_L_OUT"}, {24, "WING_R_OUT"},
+	{35, "WING_L_IN"}, {36, "WING_R_IN"}, {45, "STABILIZER_L_OUT"},
+	{46, "STABILIZER_R_OUT"}, {55, "TAIL"}, {56, "TAIL_LEFT_SIDE"},
+	{57, "TAIL_RIGHT_SIDE"}, {58, "TAIL_BOTTOM"}, {59, "NOSE_BOTTOM"},
+	{64, "BLADE_1_IN"}, {67, "BLADE_2_IN"}, {70, "BLADE_3_IN"}, {73, "BLADE_4_IN"},
+	{76, "BLADE_5_IN"}, {82, "FUSELAGE_BOTTOM"}, {83, "FRONT_WHEEL"},
+	{84, "LEFT_WHEEL"}, {85, "RIGHT_WHEEL"},
+}
+
+-- The vehicle types, all flown by efm_probe.dll. The default type tips over at
+-- every ground spawn: it rolls to about 0.71 rad within 2 s while the probe adds no
+-- ground force, and every ed_fm_suspension_feedback call reports zeros [seen in DCS
+-- 2.9.34.31370]. Its posts name cells 83-85, which its shape's collision shell does
+-- not have, so DCS may build no post and let the shell rest on the ground
+-- [unverified]. The other two types are candidates for a probe that stays level:
+-- efm-probe-wheels flies a stock shape whose collision shell has the wheel cells
+-- 83-85 that its posts name (read from ED's files), as ED's AH-64D posts name wheel
+-- cells (read from ED's files); efm-probe-shell keeps the uh-60a shape and names a cell of its collision
+-- shell and a position on each post, as ED's SA342 posts do (read from ED's files).
+-- Each has a damage table of exactly its shell's cells. Shape and wreck names are
+-- stock names in DCS's base install, Bazar/World/Shapes (read from ED's files), not
+-- test values.
 PROBE_VARIANTS =
 {
 	{
 		name          = "efm-probe",
 		display_name  = "EFM Probe",
-		static_force  = 10000.0, -- test value, N per post
+		shape         = "uh-60a", -- DCS draws it for the probe [seen in DCS 2.9.33]
+		wreck         = "uh-60a-oblomok",
+		damage        = probe_damage(DEFAULT_CELLS, "uh-60-tail"),
 		main_gear_pos = {1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {-7.0, -1.0, 0.0}, -- test value, m (tail wheel)
+		suspension    =
+		{
+			probe_wheel(0, 1, 83), -- test value: tail wheel, draw args 0 and 1; cell 83 is DCS's FRONT_WHEEL
+			probe_wheel(5, 6, 84), -- test value: left wheel, draw args 5 and 6; cell 84 is DCS's LEFT_WHEEL
+			probe_wheel(3, 4, 85), -- test value: right wheel, draw args 3 and 4; cell 85 is DCS's RIGHT_WHEEL
+		},
 	},
 	{
-		name          = "efm-probe-a",
-		display_name  = "EFM Probe A",
-		static_force  = 3000.0, -- test value, N per post
-		main_gear_pos = {1.0, -1.0, 1.0}, -- test value, m
+		name          = "efm-probe-wheels",
+		display_name  = "EFM Probe Wheels",
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		damage        = probe_damage(MI24W_SHELL_CELLS, "mi-24v-tail"),
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
+		suspension    =
+		{
+			probe_wheel(0, 1, 83), -- test value: nose wheel, draw args 0 and 1; cell 83, FRONT_WHEEL in the shell
+			probe_wheel(5, 6, 84), -- test value: left wheel, draw args 5 and 6; cell 84, LEFT_WHEEL in the shell
+			probe_wheel(3, 4, 85), -- test value: right wheel, draw args 3 and 4; cell 85, RIGHT_WHEEL in the shell
+		},
 	},
 	{
-		name          = "efm-probe-b",
-		display_name  = "EFM Probe B",
-		static_force  = 3000.0, -- test value, N per post
-		main_gear_pos = {1.0, -1.0, 2.0}, -- test value, m
+		name          = "efm-probe-shell",
+		display_name  = "EFM Probe Shell",
+		shape         = "uh-60a",
+		wreck         = "uh-60a-oblomok",
+		damage        = probe_damage(UH60A_SHELL_CELLS, "uh-60-tail"),
+		main_gear_pos = {1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {-7.0, -1.0, 0.0}, -- test value, m (tail wheel)
+		-- The shell has no wheel cell, so the posts name three of its cells, chosen by
+		-- name: FUSELAGE_BOTTOM, CABIN_LEFT_SIDE and CABIN_RIGHT_SIDE, with their ids.
+		-- Where each cell lies on the shape is [unverified]. pos repeats the gear
+		-- positions above.
+		suspension    =
+		{
+			probe_wheel(0, 1, 82, {collision_shell_name = "FUSELAGE_BOTTOM", pos = {-7.0, -1.0, 0.0}}), -- pos: test value, m
+			probe_wheel(5, 6, 4, {collision_shell_name = "CABIN_LEFT_SIDE", pos = {1.0, -1.0, -1.0}}), -- pos: test value, m
+			probe_wheel(3, 4, 5, {collision_shell_name = "CABIN_RIGHT_SIDE", pos = {1.0, -1.0, 1.0}}), -- pos: test value, m
+		},
 	},
 }
 
@@ -90,30 +166,25 @@ local function add_probe(v)
 	{
 		center_of_mass    = {0.0, 0.0, 0.0}, -- test value, m
 		moment_of_inertia = {2000.0, 10000.0, 10000.0, 0.0}, -- test value, kg m^2: Ixx, Iyy, Izz, Ixy
-		suspension        =
-		{
-			probe_wheel(0, 1, 83, v.static_force), -- test value: tail wheel, draw args 0 and 1; cell 83 is DCS's WHEEL_F
-			probe_wheel(5, 6, 84, v.static_force), -- test value: left wheel, draw args 5 and 6; cell 84 is DCS's WHEEL_L
-			probe_wheel(3, 4, 85, v.static_force), -- test value: right wheel, draw args 3 and 4; cell 85 is DCS's WHEEL_R
-		},
+		suspension        = v.suspension,
 	}
 
 	local probe =
 	{
 		Name        = v.name,
 		DisplayName = _(v.display_name),
-		Shape       = SHAPE,
+		Shape       = v.shape,
 		WorldID     = WSTYPE_PLACEHOLDER,
 
 		shape_table_data =
 		{
 			{
-				file     = SHAPE,
+				file     = v.shape,
 				username = v.name,
 				index    = WSTYPE_PLACEHOLDER,
 				life     = 10, -- test value
 				vis      = 3, -- test value
-				desrt    = "uh-60a-oblomok", -- the stock wreck shape name; not a test value
+				desrt    = v.wreck,
 				fire     = {300, 2}, -- test value: seconds, meters
 			},
 		},
@@ -162,7 +233,7 @@ local function add_probe(v)
 		flight_time_typical = 100, -- test value, min
 		flight_time_maximum = 150, -- test value, min
 		main_gear_pos  = v.main_gear_pos,
-		nose_gear_pos  = {-7.0, -1.0, 0.0}, -- test value, m (tail wheel)
+		nose_gear_pos  = v.nose_gear_pos,
 		lead_stock_main    = 0.0, -- test value
 		lead_stock_support = 0.0, -- test value
 		scheme         = 0, -- test value
@@ -226,7 +297,7 @@ local function add_probe(v)
 		Pylons         = {},
 		Tasks          = {aircraft_task(Transport)},
 		DefaultTask    = aircraft_task(Transport),
-		Damage         = PROBE_DAMAGE,
+		Damage         = v.damage,
 
 		input_profile_entry = "efm-probe",
 	}
