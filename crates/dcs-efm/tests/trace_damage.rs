@@ -2,7 +2,9 @@
 //! the aircraft: `fixtures/dcs/damage.log`, a `probe-hot-damage` spawn of the
 //! probe, cut to the frames around each frame with `ed_fm_on_damage` calls; and
 //! `fixtures/dcs/detach.log`, a `probe-hot-detach` spawn in which the tail cell
-//! fails and the probe lives.
+//! fails and the probe lives; and `fixtures/dcs/detach-fixed.log` with
+//! `detach-fixed-tail.txt`, a `probe-hot-detach-fixed` spawn of a type with no
+//! damage-model errors, in which the tail detaches and the probe lives.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -255,4 +257,161 @@ fn dcs_removes_no_mass_when_the_tail_cell_fails_and_the_aircraft_lives() {
             .all(|c| c.out("ret").and_then(Value::bool_byte) == Some(0)
                 && c.arg("delta_mass").and_then(Value::f64) == Some(0.0))
     );
+}
+
+/// The `EFMPROBE TAIL` lines of `detach-fixed-tail.txt` as (script time in ms,
+/// draw argument 81, `Unit:getLife()`).
+fn tail_lines() -> Vec<(u64, f64, f64)> {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dcs/detach-fixed-tail.txt");
+    let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    text.lines()
+        .map(|l| {
+            let field = |key: &str| -> f64 {
+                l.split_whitespace()
+                    .find_map(|w| w.strip_prefix(key))
+                    .unwrap_or_else(|| panic!("{key} in {l}"))
+                    .parse()
+                    .unwrap()
+            };
+            (
+                (field("t=") * 1000.0).round() as u64,
+                field("arg81="),
+                field("life="),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn dcs_removes_no_mass_when_the_tail_detaches_from_a_type_with_no_damage_errors() {
+    // `fixtures/dcs/detach-fixed.log`: a `probe-hot-detach-fixed` spawn of
+    // `efm-probe-fixed-detach` on DCS's `MI-24W` shape, whose damage table DCS
+    // accepts, with the weak TAIL cell (55) of `detach.log` and `args = {81}` on it.
+    // `detach-fixed-tail.txt`: the mission script's `dcs.log` lines, one per second.
+    let all = calls("detach-fixed.log");
+    let d = damage(&all);
+    let start = all.iter().find(|c| c.export == Export::Configure).unwrap();
+    let rel = |f: u64| f - start.frame;
+
+    // `ed_fm_on_damage` in eight frames: three before the first blast, then one
+    // per blast, 367 or 350 frames apart.
+    let mut per_frame: BTreeMap<u64, usize> = BTreeMap::new();
+    for &(f, _, _) in &d {
+        *per_frame.entry(rel(f)).or_default() += 1;
+    }
+    assert_eq!(
+        per_frame.into_iter().collect::<Vec<_>>(),
+        [
+            (31, 2),
+            (134, 1),
+            (171, 1),
+            (997, 20),
+            (1364, 20),
+            (1714, 21),
+            (2081, 17),
+            (2447, 17)
+        ]
+    );
+
+    // The TAIL cell is 1 after the first two blasts and 0, twice, at the third;
+    // later calls do not list it.
+    let tail: Vec<(u64, f64)> = d
+        .iter()
+        .filter(|x| x.1 == 55)
+        .map(|x| (rel(x.0), x.2))
+        .collect();
+    assert_eq!(tail, [(997, 1.0), (1364, 1.0), (1714, 0.0), (1714, 0.0)]);
+
+    // The script reads draw argument 81 as 0 and life 9 to script time 10 s, and
+    // 81 as 1 and life 4 from 11 s on. The script line at time 20 + 6 (n - 1) ms
+    // falls in frame n after the configure: the 20 ms lead of `contact-fixed.log`,
+    // flown earlier in the same DCS run. Here the lines' `dcs.log` time stamps,
+    // set against the probe's clock by that run's `EFMPROBE AIR` lines, put each
+    // within 3 frames of it. So the change falls in frames 1,665-1,831, and the
+    // only damage frame there is the third blast's.
+    let lines = tail_lines();
+    assert_eq!(lines.len(), 32);
+    let frame_of = |ms: u64| (ms - 20) / 6 + 1;
+    let before: Vec<_> = lines.iter().filter(|l| l.1 == 0.0).collect();
+    let after: Vec<_> = lines.iter().filter(|l| l.1 == 1.0).collect();
+    assert_eq!(before.len() + after.len(), lines.len());
+    assert!(before.iter().all(|l| l.0 <= 10_000 && l.2 == 9.0));
+    assert!(after.iter().all(|l| l.0 >= 11_000 && l.2 == 4.0));
+    let (lo, hi) = (frame_of(10_000), frame_of(11_000));
+    assert_eq!((lo, hi), (1664, 1831));
+    let in_window: Vec<u64> = d
+        .iter()
+        .map(|x| rel(x.0))
+        .filter(|&f| f > lo && f <= hi)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(in_window, [1714]);
+
+    // DCS writes 81 = 1 into the `ed_fm_set_draw_args_v2` array in the frame after
+    // the third blast, and in no kept frame before it.
+    let log = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dcs/detach-fixed.log"),
+    )
+    .unwrap();
+    let arg81: Vec<(u64, f32)> = parse(&log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::DrawArgs { frame, entries, .. } => entries
+                .iter()
+                .find(|e| e.0 == 81)
+                .map(|e| (rel(frame), e.1)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(arg81, [(1715, 1.0)]);
+
+    // The probe lives: DCS releases it 5,421 frames (32.5 s) after the configure,
+    // and it is level (bank 0.016 rad) at the last kept frame before that.
+    let release = all.iter().find(|c| c.export == Export::Release).unwrap();
+    assert_eq!(rel(release.frame), 5421);
+    let last_body = all
+        .iter()
+        .rev()
+        .find(|c| c.export == Export::SetCurrentStateBodyAxis)
+        .unwrap();
+    assert_eq!(rel(last_body.frame), 5353);
+    let roll = last_body.arg("roll").and_then(Value::f64).unwrap();
+    assert!((roll - 0.016).abs() < 0.001, "{roll}");
+
+    // DCS reports the same mass, CG and inertia in every
+    // `ed_fm_set_current_mass_state` of the cut, in the frames around the third
+    // blast and to 3,639 frames (21.8 s) after it. The probe pushes no change:
+    // each `ed_fm_change_mass` has a zero mass and returns false, so DCS calls it
+    // once per frame.
+    let mass: Vec<(u64, Vec<f64>)> = all
+        .iter()
+        .filter(|c| c.export == Export::SetCurrentMassState)
+        .map(|c| {
+            (
+                rel(c.frame),
+                c.args.iter().map(|(_, v)| v.f64().unwrap()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(mass.len(), 37);
+    assert!(
+        mass.iter()
+            .all(|(_, m)| m == &[1000.0, 0.0, 0.0, 0.0, 2000.0, 10000.0, 10000.0]),
+        "{mass:?}"
+    );
+    for f in [1712, 1713, 1714, 1715, 1716, 1717, 1718, 5353] {
+        assert!(mass.iter().any(|m| m.0 == f), "{f}");
+    }
+    let change: Vec<&Call> = all
+        .iter()
+        .filter(|c| c.export == Export::ChangeMass)
+        .collect();
+    assert!(change.iter().all(|c| {
+        c.out("ret").and_then(Value::bool_byte) == Some(0)
+            && c.arg("delta_mass").and_then(Value::f64) == Some(0.0)
+    }));
+    let frames: BTreeSet<u64> = change.iter().map(|c| c.frame).collect();
+    assert_eq!(frames.len(), change.len());
 }
