@@ -128,8 +128,10 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- 2.9.34.31370] (fixed-hot.log).
 -- efm-probe-noshape is efm-probe-fixed with the cockpit scripts folder
 -- Cockpit/ScriptsNoShape, whose mainpanel_init.lua names no cockpit shape;
--- entry.lua passes a variant's cockpit field to make_flyable. Whether DCS spawns
--- it is [unverified].
+-- entry.lua passes a variant's cockpit field to make_flyable. DCS spawns it,
+-- dcs.log still names the Cockpit_Su-25T shape at its spawn, and its cockpit
+-- draw call gets the same array of 1024 as efm-probe-fixed [seen in DCS
+-- 2.9.34.31370] (fixtures/dcs/cockpit-noshape.log).
 -- efm-probe-nowave is efm-probe-fixed whose rotor sound_name names the sdef
 -- EfmProbeNoWave, whose wave names a file the mod does not ship. Whether DCS
 -- logs the missing wave, or spawns the type, is [unverified].

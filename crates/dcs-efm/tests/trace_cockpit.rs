@@ -2,7 +2,9 @@
 //! cockpit names a shape, and which parameters it reads when the aircraft's Lua has
 //! sound tables (whether DCS loaded them is not shown): `fixtures/dcs/cockpit.log`, a `probe-hot-lift` spawn of the probe
 //! (cockpit shape `Cockpit_Su-25T`, silent rotor and engine sounds), in cockpit
-//! view, tipped about 0.7 rad in bank.
+//! view, tipped about 0.7 rad in bank. And what it passes when the cockpit's
+//! `mainpanel_init.lua` names no shape: `fixtures/dcs/cockpit-noshape.log`, a
+//! `probe-hot-noshape` spawn, in cockpit view and then in external view.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -47,7 +49,8 @@ fn a_cockpit_shape_gets_an_array_and_the_same_64_param_ids_with_sound_tables() {
 
     // With a cockpit shape, every cockpit call gets an array of 1024, on both
     // threads. With none, in DCS 2.9.33 (`hot-lift.log`), every call got a null
-    // array of 0; whether the shape or the build makes the difference is not shown.
+    // array of 0; whether a loaded shape or the build makes the difference is not
+    // shown (see the test below).
     let cockpit: Vec<&Call> = all
         .iter()
         .filter(|c| c.export == Export::SetFc3CockpitDrawArgsV2)
@@ -98,4 +101,68 @@ fn a_cockpit_shape_gets_an_array_and_the_same_64_param_ids_with_sound_tables() {
     let got = ids(&all);
     assert_eq!(got.len(), 64);
     assert_eq!(got, ids(&calls("hot-lift.log")));
+}
+
+/// Session frames of the cockpit draw calls from `thread`.
+fn cockpit_frames(calls: &[Call], thread: u32) -> BTreeSet<u64> {
+    calls
+        .iter()
+        .filter(|c| c.export == Export::SetFc3CockpitDrawArgsV2 && c.thread == thread)
+        .map(|c| c.frame)
+        .collect()
+}
+
+#[test]
+fn a_cockpit_that_names_no_shape_gets_the_same_array() {
+    // `efm-probe-noshape`: `efm-probe-fixed` whose cockpit folder's
+    // `mainpanel_init.lua` sets no `shape_name`. The spawn before it in the same
+    // DCS session (`fixed-hot.log`) flew `efm-probe-fixed`, which names
+    // `Cockpit_Su-25T`. Both get an array of 1024 at every cockpit call, on both
+    // threads, so the `shape_name` line does not decide the array. DCS's log
+    // still names `Cockpit_Su-25T` at this spawn, so whether a type with no
+    // cockpit shape loaded at all gets it is not shown.
+    let noshape = calls("cockpit-noshape.log");
+    let want = BTreeSet::from([("*".to_string(), 1024)]);
+    assert_eq!(cockpit_arrays(&noshape), want);
+    assert_eq!(cockpit_arrays(&calls("fixed-hot.log")), want);
+    let n = noshape
+        .iter()
+        .filter(|c| c.export == Export::SetFc3CockpitDrawArgsV2)
+        .count();
+    assert!(n > 250, "{n}");
+
+    // DCS writes nothing into it: the probe logs no `D` line for the export.
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dcs/cockpit-noshape.log");
+    let d = parse(&std::fs::read_to_string(&p).unwrap())
+        .unwrap()
+        .into_iter()
+        .filter(|l| {
+            matches!(l, Line::DrawArgs { export, .. } if *export == Export::SetFc3CockpitDrawArgsV2)
+        })
+        .count();
+    assert_eq!(d, 0);
+
+    // The spawn starts in cockpit view; `LoSetCommand(7)` at 6.525 s (frame 5,957)
+    // keeps it, and `LoSetCommand(8)` at 12.338 s (frame 6,926) turns to external
+    // view. The second thread's calls come in cockpit view (frames 6,000-6,020)
+    // and stop at the switch: none from frame 6,926 on, while the main thread's
+    // go on with the same array.
+    let t2 = cockpit_frames(&noshape, 2);
+    let t1 = cockpit_frames(&noshape, 1);
+    assert!(t2.contains(&4870));
+    assert_eq!(
+        t2.range(6000..=6020).copied().collect::<Vec<_>>(),
+        [6000, 6003, 6006, 6008, 6011, 6014, 6017, 6020]
+    );
+    assert_eq!(t2.last(), Some(&6924));
+    assert!(t1.range(6926..).count() >= 10, "{t1:?}");
+    assert!(t1.range(7500..=7510).count() >= 4, "{t1:?}");
+
+    // The same with the shape: `detach-fixed.log` turns to external view at
+    // 0.695 s (frame 24,362); its last second-thread call is at 24,278 among the
+    // kept frames, and the main thread's go on to 29,600.
+    let detach = calls("detach-fixed.log");
+    let t2 = cockpit_frames(&detach, 2);
+    assert_eq!(t2.last(), Some(&24278));
+    assert!(cockpit_frames(&detach, 1).contains(&29600));
 }

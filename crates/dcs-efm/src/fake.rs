@@ -418,8 +418,8 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         self.draw();
         self.params(&SPAWN_DRAW2_PARAMS);
         // The cockpit's call comes from a second thread [seen in DCS 2.9.33: `cold.log`
-        // lines 75 on]. `FakeDcs` models an aircraft with a cockpit shape, which got
-        // an array of 1024 (see `cockpit_draw_arg`).
+        // lines 75 on]. `FakeDcs` models an aircraft whose cockpit folder loads,
+        // which got an array of 1024 in 2.9.34 (see `cockpit_draw_arg`).
         let len = self.cockpit_draw_args.len();
         // SAFETY: the array is live and `len` long.
         unsafe { h.ed_fm_set_fc3_cockpit_draw_args_v2(self.cockpit_draw_args.as_mut_ptr(), len) };
@@ -674,9 +674,12 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
     /// nothing into it, for the probe with the stock `Cockpit_Su-25T` shape [seen in
     /// DCS 2.9.34.31370: `fixtures/dcs/cockpit.log`; `fixtures/dcs/draw.log`, whose
     /// marker spawn kept the probe's marker in it]; DCS 2.9.33 passed a null array of
-    /// size 0 for the probe with no shape [seen in DCS 2.9.33.31054: `cold.log`]. That
-    /// the shape, not the build, makes the difference is likely but \[unverified\]: no
-    /// spawn shows 2.9.34 without a shape.
+    /// size 0 for the probe with no shape [seen in DCS 2.9.33.31054: `cold.log`]. A
+    /// cockpit folder whose `mainpanel_init.lua` sets no `shape_name` got the same
+    /// array of 1024, but DCS's log still named `Cockpit_Su-25T` at that spawn [seen
+    /// in DCS 2.9.34.31370: `fixtures/dcs/cockpit-noshape.log`]. Whether the 2.9.34
+    /// build or a loaded cockpit shape makes the difference from 2.9.33 is
+    /// \[unverified\].
     pub fn cockpit_draw_arg(&self, i: usize) -> Option<f32> {
         self.cockpit_draw_args.get(i).copied()
     }
