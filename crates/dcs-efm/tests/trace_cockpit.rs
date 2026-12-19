@@ -48,9 +48,10 @@ fn a_cockpit_shape_gets_an_array_and_the_same_64_param_ids_with_sound_tables() {
     let all = calls("cockpit.log");
 
     // With a cockpit shape, every cockpit call gets an array of 1024, on both
-    // threads. With none, in DCS 2.9.33 (`hot-lift.log`), every call got a null
-    // array of 0; whether a loaded shape or the build makes the difference is not
-    // shown (see the test below).
+    // threads. With `shape_name = ""`, in DCS 2.9.33 (`hot-lift.log`), every call
+    // got a null array of 0; which cockpit shape DCS loaded then is not logged, and
+    // whether a loaded shape or the build makes the difference is not shown (see
+    // the test below).
     let cockpit: Vec<&Call> = all
         .iter()
         .filter(|c| c.export == Export::SetFc3CockpitDrawArgsV2)
@@ -131,7 +132,9 @@ fn a_cockpit_that_names_no_shape_gets_the_same_array() {
         .count();
     assert!(n > 250, "{n}");
 
-    // DCS writes nothing into it: the probe logs no `D` line for the export.
+    // DCS writes no nonzero value into it: the probe, which writes nothing here,
+    // logs no `D` line for the export. A zero over the probe's zero leaves no
+    // trace; `draw.log`'s marker spawn shows that with the shape.
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dcs/cockpit-noshape.log");
     let d = parse(&std::fs::read_to_string(&p).unwrap())
         .unwrap()

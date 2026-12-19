@@ -674,7 +674,8 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
     /// nothing into it, for the probe with the stock `Cockpit_Su-25T` shape [seen in
     /// DCS 2.9.34.31370: `fixtures/dcs/cockpit.log`; `fixtures/dcs/draw.log`, whose
     /// marker spawn kept the probe's marker in it]; DCS 2.9.33 passed a null array of
-    /// size 0 for the probe with no shape [seen in DCS 2.9.33.31054: `cold.log`]. A
+    /// size 0 for the probe with `shape_name = ""` [seen in DCS 2.9.33.31054:
+    /// `cold.log`]; which cockpit shape DCS loaded then is \[unverified\]. A
     /// cockpit folder whose `mainpanel_init.lua` sets no `shape_name` got the same
     /// array of 1024, but DCS's log still named `Cockpit_Su-25T` at that spawn [seen
     /// in DCS 2.9.34.31370: `fixtures/dcs/cockpit-noshape.log`]. Whether the 2.9.34
