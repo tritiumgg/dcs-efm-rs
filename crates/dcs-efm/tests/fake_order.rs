@@ -370,6 +370,10 @@ struct LiftFrame {
     pitch: f64,
     /// The tail after 8 and 108 is [`GROUND_TAIL`] (else empty).
     reads: bool,
+    /// Some `ed_fm_suspension_feedback` call of this frame reports a force.
+    loaded: bool,
+    /// `ed_fm_simulate` dt, s.
+    dt: f64,
     /// The ground's share of the step that ends in this frame, m/s2: this frame's
     /// `ed_fm_set_current_state` ay minus the probe's force read in this frame
     /// (`ed_fm_add_local_force`, rotated to DCS world axes) over the mass, minus
@@ -449,6 +453,11 @@ fn lift_frames(name: &str) -> (u64, Vec<LiftFrame>) {
                 roll: up(dcs_efm::Vec3::new(0.0, 0.0, 1.0)),
                 pitch: up(dcs_efm::Vec3::new(1.0, 0.0, 0.0)),
                 reads: t == GROUND_TAIL,
+                loaded: frame.iter().any(|c| {
+                    c.export == Export::SuspensionFeedback
+                        && (0..3).any(|i| num(c, &format!("acting_force_{i}")) != 0.0)
+                }),
+                dt: num(&last(frame, Export::Simulate), "dt"),
                 push: num(&state, "ay") - (world.y / mass - dcs_efm::axes::G),
             }
         })
@@ -714,6 +723,154 @@ fn the_ground_reads_change_on_a_ten_frame_grid_in_the_traces() {
     }
 }
 
+/// The `EFMPROBE AIR` lines of `contact-fixed-inair.txt` as (script time in ms,
+/// `Unit:inAir()`, height above the ground in m).
+fn in_air_lines() -> Vec<(u64, bool, f64)> {
+    let text =
+        std::fs::read_to_string(Path::new(FIXTURES).join("contact-fixed-inair.txt")).unwrap();
+    text.lines()
+        .map(|l| {
+            let field = |key: &str| {
+                l.split_whitespace()
+                    .find_map(|w| w.strip_prefix(key))
+                    .unwrap_or_else(|| panic!("{key} in {l}"))
+            };
+            let t: f64 = field("t=").parse().unwrap();
+            let air = match field("air=") {
+                "true" => true,
+                "false" => false,
+                a => panic!("{a}"),
+            };
+            (
+                (t * 1000.0).round() as u64,
+                air,
+                field("agl=").parse().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The script clock of `probe-hot-contact-fixed` leads the probe's frames by this
+/// many ms: the line at script time `SCRIPT_LEAD_MS + 6 * (n - 1)` ms gives the
+/// height of `ed_fm_set_current_state` in frame `n` after the configure.
+const SCRIPT_LEAD_MS: u64 = 20;
+
+/// `efm-probe-fixed` on the `MI-24W` shape through the same contact profile as
+/// `contact.log` (`probe-hot-contact-fixed`, DCS 2.9.34.31370), with a mission
+/// script that writes `Unit:inAir()` to `dcs.log` every 1 ms of script time
+/// (`contact-fixed-inair.txt` keeps 12 lines either side of each change). The
+/// reads change in the same 12 frames as in `contact.log`, and each change of
+/// `inAir()` falls in the 6 ms step of the frame where the reads change, the other
+/// way: the reads come exactly while DCS does not count the unit in the air. In the
+/// raw spawn, all 19,052 frames of its first 19,000 agree, with no exception.
+#[test]
+fn the_ground_reads_follow_unit_in_air_in_the_contact_fixed_trace() {
+    let (spawn, frames) = lift_frames("contact-fixed.log");
+    let at = |rel: u64| frames.iter().find(|l| l.frame == spawn + rel);
+    assert!(frames.iter().all(|l| l.dt == 0.006));
+    let changes: Vec<(u64, bool)> = frames
+        .windows(2)
+        .filter(|w| w[1].frame == w[0].frame + 1 && w[1].reads != w[0].reads)
+        .map(|w| (w[1].frame - spawn, w[1].reads))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (14, false),
+            (34, true),
+            (47, false),
+            (284, true),
+            (324, false),
+            (441, true),
+            (2671, false),
+            (5534, true),
+            (8561, false),
+            (10947, true),
+            (13674, false),
+            (15917, true)
+        ]
+    );
+    for &(f, _) in &changes {
+        assert!(CONTACT_GRID.contains(&(f % 10)), "frame {f}");
+    }
+
+    // Alignment: each line on a frame's step start gives that frame's height to the
+    // 4 decimals the script prints.
+    let lines = in_air_lines();
+    let mut aligned = 0;
+    for &(t, _, agl) in &lines {
+        let since = t - SCRIPT_LEAD_MS;
+        if since.is_multiple_of(6)
+            && let Some(l) = at(since / 6 + 1)
+        {
+            assert!(
+                (l.height - agl).abs() < 6e-5,
+                "t {t}: {} vs {agl}",
+                l.height
+            );
+            aligned += 1;
+        }
+    }
+    assert!(aligned >= 40, "{aligned}");
+
+    // Each change of `inAir()`, in the frame whose 6 ms step holds it.
+    let flips: Vec<(u64, bool)> = lines
+        .windows(2)
+        .filter(|w| w[1].1 != w[0].1)
+        .map(|w| ((w[1].0 - SCRIPT_LEAD_MS) / 6 + 1, w[1].1))
+        .collect();
+    let want: Vec<(u64, bool)> = changes.iter().map(|&(f, reads)| (f, !reads)).collect();
+    assert_eq!(flips, want);
+    // From 4 ms into each frame's step, `inAir()` is the opposite of the reads.
+    for &(t, air, _) in &lines {
+        let since = t - SCRIPT_LEAD_MS;
+        if since % 6 >= 4
+            && let Some(l) = at(since / 6 + 1)
+        {
+            assert_eq!(l.reads, !air, "t {t}");
+        }
+    }
+}
+
+/// The closest rule on the push and the post loads: at each check (1, 4 or 7 mod
+/// 10), DCS reads [`GROUND_TAIL`] if the ground pushes on, or a post reports a
+/// force in, the step of the frame before, the frame itself or the frame after.
+/// It fits every check of the `MI-24W` traces, the air start's contact and the
+/// lift-off and touchdown of `hot-lift.log`, but misses five checks of
+/// `hot-steps.log`: 1694, 1697 and 1701 read with no push from 1689 to 1710, and
+/// the touchdowns at 4271 and 6524 read 4 frames before the first pushed step. So
+/// it is not DCS's rule.
+#[test]
+fn no_push_or_post_load_rule_fits_every_trace() {
+    for (name, misses) in [
+        ("contact-fixed.log", &[][..]),
+        ("contact.log", &[][..]),
+        ("fixed-hot.log", &[][..]),
+        ("hot-lift.log", &[][..]),
+        ("air-contact.log", &[][..]),
+        ("hot-steps.log", &[1694u64, 1697, 1701, 4271, 6524][..]),
+    ] {
+        let (spawn, frames) = lift_frames(name);
+        let mut checked = 0;
+        let mut missed = Vec::new();
+        for w in frames.windows(3) {
+            let f = w[1].frame;
+            if w[0].frame + 1 != f || w[2].frame != f + 1 {
+                continue;
+            }
+            if !CONTACT_GRID.contains(&((f - spawn) % 10)) {
+                continue;
+            }
+            checked += 1;
+            if w[1].reads != w.iter().any(|l| l.pushed() || l.loaded) {
+                missed.push(f - spawn);
+            }
+        }
+        assert!(checked >= 20, "{name}: {checked}");
+        assert_eq!(missed, misses, "{name}");
+    }
+}
+
 /// `FakeDcs` reads [`GROUND_TAIL`] in exactly the frames its snapshot puts on the
 /// ground, whatever the start kind.
 #[test]
@@ -960,7 +1117,8 @@ const UH60A_FIXTURES: [&str; 20] = [
 
 /// The fixtures of the probe on DCS's `MI-24W` shape, whose collision shell has
 /// the wheel cells its posts name.
-const MI24W_FIXTURES: [&str; 4] = [
+const MI24W_FIXTURES: [&str; 5] = [
+    "contact-fixed.log",
     "contact.log",
     "detach.log",
     "fixed-hot.log",

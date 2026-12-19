@@ -54,9 +54,12 @@ pub struct DcsSnapshot {
     /// pushed step is frame 348 and the reads stop at frame 351. Every start and
     /// stop is in a frame 1, 4 or 7 mod 10 after the spawn's `ed_fm_configure`
     /// [seen in DCS 2.9.33.31054: `cold.log`, `air-contact.log`, `hot-lift.log`,
-    /// `hot-steps.log`]. The rule DCS uses to start and end it is \[unverified\]:
-    /// no height, up speed, rise or time since the last pushed step fits
-    /// `hot-steps.log`. So a test that sets this field from its own contact rule
+    /// `hot-steps.log`]. It is exactly the opposite of the unit's `Unit:inAir()`
+    /// in DCS's mission scripting, frame by frame [seen in DCS 2.9.34.31370:
+    /// `contact-fixed.log`, `contact-fixed-inair.txt`]. The rule DCS uses to start
+    /// and end it is \[unverified\]: no height, up speed, rise or time since the
+    /// last pushed step fits `hot-steps.log`, and no rule on the push and the post
+    /// loads fits it either. So a test that sets this field from its own contact rule
     /// matches DCS's liftoff and touchdown frames only within a few frames.
     pub on_ground: bool,
 }
@@ -273,7 +276,9 @@ const FRAME_DRAW_TAIL: [u32; 2] = [8, 108];
 /// of 0.002 to 0.89 m/s, and once read it again in frames 1694-1703 with no pushed
 /// step. Every start and stop is in a frame 1, 4 or 7 mod 10 after the spawn's
 /// `ed_fm_configure` [seen in DCS 2.9.33.31054: `hot-steps.log`, `hot-lift.log`,
-/// `air-contact.log`]. Which rule starts and ends it is \[unverified\]. 105 and 11
+/// `air-contact.log`]. It comes in exactly the frames in which `Unit:inAir()` is
+/// false [seen in DCS 2.9.34.31370: `contact-fixed.log`]. Which rule starts and
+/// ends it is \[unverified\]. 105 and 11
 /// also come earlier in some frames of every start kind, on the ground and in the
 /// air, with the rotor-speed reads, which `FakeDcs` does not make.
 const GROUND_TAIL: [u32; 3] = [105, 205, 11];
