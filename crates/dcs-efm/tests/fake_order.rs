@@ -762,7 +762,8 @@ const SCRIPT_LEAD_MS: u64 = 20;
 /// reads change in the same 12 frames as in `contact.log`, and each change of
 /// `inAir()` falls in the 6 ms step of the frame where the reads change, the other
 /// way: the reads come exactly while DCS does not count the unit in the air. In the
-/// raw spawn, all 19,052 frames of its first 19,000 agree, with no exception.
+/// raw spawn, frames 1-19,000 and the 52 frames it logs after them (every 100th,
+/// 19,100-24,200) all agree, with no exception.
 #[test]
 fn the_ground_reads_follow_unit_in_air_in_the_contact_fixed_trace() {
     let (spawn, frames) = lift_frames("contact-fixed.log");
