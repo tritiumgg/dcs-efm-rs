@@ -125,7 +125,7 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- files). dcs.log reports no damage-model error for it, its nose post alone
 -- carries load (about a third of the weight) as on efm-probe, and a hot spawn
 -- throws it up at 3.25 m/s by its nose post, as it does efm-probe [seen in DCS
--- 2.9.34.31370].
+-- 2.9.34.31370] (fixed-hot.log).
 -- efm-probe-noshape is efm-probe-fixed with the cockpit scripts folder
 -- Cockpit/ScriptsNoShape, whose mainpanel_init.lua names no cockpit shape;
 -- entry.lua passes a variant's cockpit field to make_flyable. Whether DCS spawns
