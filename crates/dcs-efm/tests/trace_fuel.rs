@@ -169,9 +169,10 @@ fn dcs_adds_148_in_steps_of_two_and_stops_when_the_dll_reports_198() {
     );
 }
 
-/// The frames after the configure of the menu commands 179, 973 and 966, the
-/// `ed_fm_refueling_add_fuel` calls, and the probe's fuel reports in the kept
-/// frames, from a spawn with one refuel request.
+/// From a spawn with one refuel request: the `ed_fm_set_internal_fuel` amounts
+/// (`set`), and, in frames after the configure, the menu commands 179, 973 and
+/// 966 (`menu`), the `ed_fm_refueling_add_fuel` calls (`add`), the probe's fuel
+/// reports in the kept frames (`fuel`) and the `ed_fm_release` (`release`).
 struct Refuel {
     set: Vec<f64>,
     menu: Vec<(u64, i32)>,

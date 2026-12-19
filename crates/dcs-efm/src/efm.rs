@@ -133,8 +133,10 @@ pub trait Efm: Sized + Send + 'static {
     ///
     /// A ground-crew refuel of a parked aircraft with engines off arrives as calls
     /// of 2.0 each, one every 16-17 frames (about 0.1 s of model time: 10 calls,
-    /// so 20 of the amount, per second of model time), from about 37-48 s after
-    /// the spawn \[seen in DCS\] (DCS 2.9.34). The ground-crew dialog requests a
+    /// so 20 of the amount, per second of model time). The first call comes about
+    /// 12.4-13.2 s of model time after the ground-crew dialog's OK \[seen in DCS\]
+    /// (DCS 2.9.34.31370: the four refuel fixtures below, with the OK times in
+    /// the session notes behind them). The ground-crew dialog requests a
     /// total fuel of `slider / 100 * MaxFuelWeight` kg (read from ED's files).
     /// DCS stops the calls on the fuel the DLL reports through
     /// [`internal_fuel`](Self::internal_fuel), not on the sum of what it sent: it
