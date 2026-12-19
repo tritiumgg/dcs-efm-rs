@@ -118,8 +118,8 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- small blast meant for the tail boom (7 m behind the probe, a test value,
 -- [unverified]) may drop the tail before the probe dies. In probe-hot-detach the
 -- TAIL cell went to 0 at the third blast and the probe lived [seen in DCS
--- 2.9.34.31370]; that the shape's tail detached is [unverified]. efm-probe-fixed
--- is efm-probe with cell 60 (PWD) added to its damage table, and with a position
+-- 2.9.34.31370]; that the shape's tail detached is not in that log.
+-- efm-probe-fixed is efm-probe with cell 60 (PWD) added to its damage table, and with a position
 -- (pos, at main_gear_pos or nose_gear_pos) and its wheel cell
 -- (collision_shell_name) on each post, as ED's SA342 posts do (read from ED's
 -- files). dcs.log reports no damage-model error for it, its nose post alone
@@ -135,8 +135,10 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- logs the missing wave, or spawns the type, is [unverified].
 -- efm-probe-fixed-detach is efm-probe-fixed with efm-probe-detach's damage
 -- table and life, cell 60 (PWD) included, and with args = {81} on the TAIL cell
--- (55), as ED's Mi-24P TAIL cell has (read from ED's files). Whether DCS then
--- sets draw argument 81 when the tail fails is [unverified].
+-- (55), as ED's Mi-24P TAIL cell has (read from ED's files). When the TAIL cell
+-- fails, DCS sets draw argument 81 to 1 and the shape's tail boom breaks off
+-- [seen in DCS 2.9.34.31370] (fixtures/dcs/detach-fixed.log,
+-- detach-fixed-tail.txt).
 -- Shape and wreck names are stock names in DCS's base install,
 -- Bazar/World/Shapes (read from ED's files), not test values.
 PROBE_VARIANTS =

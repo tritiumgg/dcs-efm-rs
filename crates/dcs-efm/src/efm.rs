@@ -68,16 +68,17 @@ pub trait Efm: Sized + Send + 'static {
     /// `ed_fm_change_mass`: the next mass change, or `None` when there is none.
     /// The binding calls it once per DCS call, while it returns `Some`.
     ///
-    /// DCS removed no mass when the probe's tail cell failed: on the stock
-    /// `MI-24W` shape, with a weak, droppable TAIL cell (55), `ed_fm_on_damage`
-    /// took cell 55 to 0 at the third of five blasts, the probe lived to the end of
-    /// the spawn 30 s later, and DCS reported the same 1000 kg in every
-    /// `ed_fm_set_current_mass_state` before and after, while the probe pushed no
-    /// change \[seen in DCS\] (DCS 2.9.34, `fixtures/dcs/detach.log`; DCS reports
-    /// that test vehicle as a "Corrupt damage model"). The log holds no detach
-    /// event, so whether the shape's tail detached, and so whether DCS removes mass
-    /// on a detach, and whether a DLL that pushes a negative change here then
-    /// removes it twice, is \[unverified\]. Through damage that destroyed the probe
+    /// DCS removes no mass when a part detaches: on the stock `MI-24W` shape, with
+    /// a weak, droppable TAIL cell (55) on a type with no damage-model errors,
+    /// `ed_fm_on_damage` took cell 55 to 0 at the third of five blasts, DCS set
+    /// draw argument 81 in the next frame, the tail boom broke off, the probe lived
+    /// to the end of the spawn 22 s later, and DCS reported the same mass, CG and
+    /// inertia in every `ed_fm_set_current_mass_state` before and after, while the
+    /// probe pushed no change \[seen in DCS 2.9.34.31370\]
+    /// (`fixtures/dcs/detach-fixed.log`; also `fixtures/dcs/detach.log`, a type
+    /// with a "Corrupt damage model"). Whether a DLL that pushes a negative change
+    /// here then removes the mass once, and whether a mod can give a droppable part
+    /// a mass that DCS removes itself, is \[unverified\]. Through damage that destroyed the probe
     /// on the `uh-60a` shape, the mass also stayed the same up to the frame before
     /// the last burst (`fixtures/dcs/damage.log`).
     fn next_mass_change(&mut self) -> Option<MassChange> {

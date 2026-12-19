@@ -294,7 +294,7 @@ fn dcs_removes_no_mass_when_the_tail_detaches_from_a_type_with_no_damage_errors(
     let rel = |f: u64| f - start.frame;
 
     // `ed_fm_on_damage` in eight frames: three before the first blast, then one
-    // per blast, 367 or 350 frames apart.
+    // per blast, 350-367 frames apart.
     let mut per_frame: BTreeMap<u64, usize> = BTreeMap::new();
     for &(f, _, _) in &d {
         *per_frame.entry(rel(f)).or_default() += 1;
@@ -327,8 +327,9 @@ fn dcs_removes_no_mass_when_the_tail_detaches_from_a_type_with_no_damage_errors(
     // falls in frame n after the configure: the 20 ms lead of `contact-fixed.log`,
     // flown earlier in the same DCS run. Here the lines' `dcs.log` time stamps,
     // set against the probe's clock by that run's `EFMPROBE AIR` lines, put each
-    // within 3 frames of it. So the change falls in frames 1,665-1,831, and the
-    // only damage frame there is the third blast's.
+    // within 3 frames of it. So the change falls in frames 1,662-1,834 (1,665-1,831
+    // widened by those 3 frames), and the only damage frame there is the third
+    // blast's.
     let lines = tail_lines();
     assert_eq!(lines.len(), 32);
     let frame_of = |ms: u64| (ms - 20) / 6 + 1;
@@ -337,8 +338,8 @@ fn dcs_removes_no_mass_when_the_tail_detaches_from_a_type_with_no_damage_errors(
     assert_eq!(before.len() + after.len(), lines.len());
     assert!(before.iter().all(|l| l.0 <= 10_000 && l.2 == 9.0));
     assert!(after.iter().all(|l| l.0 >= 11_000 && l.2 == 4.0));
-    let (lo, hi) = (frame_of(10_000), frame_of(11_000));
-    assert_eq!((lo, hi), (1664, 1831));
+    let (lo, hi) = (frame_of(10_000) - 3, frame_of(11_000) + 3);
+    assert_eq!((lo, hi), (1661, 1834));
     let in_window: Vec<u64> = d
         .iter()
         .map(|x| rel(x.0))
