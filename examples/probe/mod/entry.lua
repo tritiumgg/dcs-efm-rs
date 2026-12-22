@@ -31,8 +31,10 @@ declare_plugin(self_ID,
 })
 
 -- Mounts the mod's Sounds folder, so the sound names in probe_vehicle.lua resolve
--- to its sdef files, as other modules' entry.lua files do (read from ED's files)
--- [unverified]. Whether DCS mounts it without this call is [unverified].
+-- to its sdef files, as other modules' entry.lua files do (read from ED's files).
+-- With this call, DCS reads the rotor sdef that efm-probe-nowave names
+-- [seen in DCS 2.9.34.31370]. Whether DCS mounts it without this call is
+-- [unverified].
 mount_vfs_sound_path(current_mod_path .. "/Sounds")
 
 dofile(current_mod_path .. "/probe_vehicle.lua")

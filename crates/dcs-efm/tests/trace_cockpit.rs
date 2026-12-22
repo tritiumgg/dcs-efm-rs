@@ -1,6 +1,6 @@
 //! What DCS 2.9.34 passes the cockpit's draw-argument export when the aircraft's
 //! cockpit names a shape, and which parameters it reads when the aircraft's Lua has
-//! sound tables (whether DCS loaded them is not shown): `fixtures/dcs/cockpit.log`, a `probe-hot-lift` spawn of the probe
+//! sound tables (no log line shows whether DCS found their waves): `fixtures/dcs/cockpit.log`, a `probe-hot-lift` spawn of the probe
 //! (cockpit shape `Cockpit_Su-25T`, silent rotor and engine sounds), in cockpit
 //! view, tipped about 0.7 rad in bank. And what it passes when the cockpit's
 //! `mainpanel_init.lua` names no shape: `fixtures/dcs/cockpit-noshape.log`, a

@@ -1,7 +1,9 @@
 -- A rotor sound whose wave the mod does not ship, named by sound_name of
 -- efm-probe-nowave in probe_vehicle.lua. wave is a path relative to Sounds/
 -- without extension (read from ED's files); no file of that name exists under
--- Sounds/, so a dcs.log line naming it would show that DCS loads the sdef.
+-- Sounds/. At a spawn of efm-probe-nowave, dcs.log logs
+-- can't load wave: "effects/aircrafts/engines/efmprobenowavemissing"
+-- [seen in DCS 2.9.34.31370], so DCS reads this sdef.
 -- The other keys are those of EfmProbeRotor.sdef.
 wave         = "Effects/Aircrafts/Engines/EfmProbeNoWaveMissing"
 inner_radius = 10.0 -- test value, m

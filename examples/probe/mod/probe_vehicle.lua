@@ -133,8 +133,9 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- draw call gets the same array of 1024 as efm-probe-fixed [seen in DCS
 -- 2.9.34.31370] (fixtures/dcs/cockpit-noshape.log).
 -- efm-probe-nowave is efm-probe-fixed whose rotor sound_name names the sdef
--- EfmProbeNoWave, whose wave names a file the mod does not ship. Whether DCS
--- logs the missing wave, or spawns the type, is [unverified].
+-- EfmProbeNoWave, whose wave names a file the mod does not ship. DCS spawns it
+-- and dcs.log names the missing wave 3.56 s after the spawn ("can't load wave")
+-- [seen in DCS 2.9.34.31370].
 -- efm-probe-fixed-detach is efm-probe-fixed with efm-probe-detach's damage
 -- table and life, cell 60 (PWD) included, and with args = {81} on the TAIL cell
 -- (55), as ED's Mi-24P TAIL cell has (read from ED's files). When the TAIL cell
@@ -325,8 +326,10 @@ local function add_probe(v)
 		rotor_RPM      = 400, -- test value, rpm
 		rotor_MOI      = 1000, -- test value, kg m^2
 		-- The rotor and engine sounds, in the form of ED's SA342 and OH-58D definitions:
-		-- each names Sounds/sdef/<name>.sdef of the mod (read from ED's files)
-		-- [unverified]. Which parameters DCS reads to drive them is [unverified].
+		-- each names Sounds/sdef/<name>.sdef of the mod (read from ED's files).
+		-- DCS reads the rotor sdef at the spawn: it logs a rotor wave it cannot
+		-- load (efm-probe-nowave) [seen in DCS 2.9.34.31370]. That it reads the
+		-- engine sdef, and which parameters drive either sound, is [unverified].
 		-- A variant's sound_name field names its own rotor sound.
 		sound_name     = v.sound_name or "Aircrafts/Engines/EfmProbeRotor",
 		rotor_pos      = {0.0, 2.0, 0.0}, -- test value, m

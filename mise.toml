@@ -41,6 +41,11 @@ run = [
   "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace",
 ]
 
+[tasks.check]
+description = "Run lint, then test"
+# POSIX shell only (macOS, Linux), as test.
+run = ["mise run lint", "mise run test"]
+
 [tasks.probe-dll]
 description = "Cross-build the probe DLL and check its export and import tables"
 run = [
