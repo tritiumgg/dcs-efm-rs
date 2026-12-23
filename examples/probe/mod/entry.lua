@@ -14,7 +14,7 @@ declare_plugin(self_ID,
 	shortName     = "EFM Probe",
 	fileMenuName  = _("EFM Probe"),
 	developerName = "tritiumgg",
-	version       = "0.2.0",
+	version       = "0.3.0",
 	state         = "installed",
 	info          = _("A placeholder helicopter that logs every call DCS makes to its EFM. Test values only; not an aircraft."),
 
