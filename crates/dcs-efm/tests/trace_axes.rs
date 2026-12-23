@@ -99,9 +99,9 @@ fn norm(v: Vec3) -> f64 {
 /// How far `got` may be from `want`. The largest residual in both fixtures is
 /// 5.9e-8 of the value's size, about half of `f32::EPSILON`, as if DCS computes one
 /// of the two views in single precision [unverified]. One `f32::EPSILON` leaves twice
-/// that margin. The absolute term only lets a zero rate equal zero.
+/// that margin.
 fn close(got: Vec3, want: Vec3) -> bool {
-    norm(got - want) <= f64::from(f32::EPSILON) * norm(want) + 1e-12
+    norm(got - want) <= f64::from(f32::EPSILON) * norm(want)
 }
 
 #[test]
