@@ -199,12 +199,13 @@ pub enum StartKind {
 /// `ed_fm_set_current_state`, in NED.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldState {
-    /// Position of the 3D-model origin, not the CG [seen in DCS], m.
+    /// Position of the 3D-model origin, not the CG \[unverified\], m.
     pub position_ned: Vec3,
     /// Velocity, m/s.
     pub velocity_ned: Vec3,
-    /// Kinematic acceleration of the CG; it describes the previous frame
-    /// [seen in DCS], m/s2.
+    /// Kinematic acceleration of the CG \[unverified\]: the velocity change from
+    /// the previous frame's state to this frame's, over `dt`, with no lag
+    /// [seen in DCS 2.9.33: `fixtures/dcs/air.log`, `hot-lift.log`], m/s2.
     pub accel_ned: Vec3,
     /// Angular rate, world axes, rad/s.
     pub angular_rate_ned: Vec3,
@@ -338,8 +339,12 @@ pub struct Clouds {
 /// arrives: across the screen where the pilot set an invert and a curve on pitch,
 /// the device pitch value changed sign (0.094 to -0.0045) while roll stayed, and
 /// afterward a full forward stick arrived as +1 [seen in DCS 2.9.33:
-/// `device-axes.log`, `device-forward.log`]. The sign without the invert is
-/// \[unverified\]: no earlier move has a known direction. A pilot's invert can
+/// `device-axes.log`, `device-forward.log`]. With no invert and no curve set in
+/// DCS, the owner's stick, whose Y axis its vendor software inverts, arrived as
+/// -1.0 at full forward [seen in DCS 2.9.34: `device-push.log`]. So DCS's invert
+/// flips the sign it sends, with two caveats: the two pushes ran in different DCS
+/// builds, and the curve was set only in the first. The sign of forward on a
+/// device with no vendor invert is \[unverified\]. A pilot's invert can
 /// reverse a device axis's sign, so the signs below are certain only for scripted
 /// values. The next device value on an axis replaces a held scripted value, and a
 /// device that sends none leaves it [seen in DCS 2.9.33: `device-axes.log`]; that
@@ -396,8 +401,8 @@ pub struct MassChange {
     pub delta_mass: f64,
     /// Position of the mass from the 3D-model origin, m.
     pub pos_body: Vec3,
-    /// The piece's own diagonal inertias, kg m2. DCS adds the parallel-axis terms
-    /// itself [ED header].
+    /// The piece's own diagonal inertias, kg m2. That DCS adds the parallel-axis
+    /// terms itself is \[unverified\].
     pub inertia: Vec3,
 }
 
@@ -407,7 +412,7 @@ pub struct MassChange {
 /// DCS's negated; pitch and roll pass unchanged. The input angles equal the Euler
 /// angles of the next `ed_fm_set_current_state` quaternion [seen in DCS 2.9.33:
 /// `fixtures/dcs/air.log`], but only yaw is nonzero there. Pitch is
-/// [seen in DCS]. The body-axis call's pitch and roll signs match the quaternion's
+/// \[unverified\]. The body-axis call's pitch and roll signs match the quaternion's
 /// for pitch -0.13..0 rad and roll 0..0.49 rad [seen in DCS 2.9.33: `cold.log`].
 /// Every traced balance call (air spawns only) passes roll 0, and the mission
 /// editor cannot set roll for an air spawn (owner), so no trace shows the balance
@@ -436,7 +441,8 @@ pub struct BalanceState {
 pub struct PostFeedback {
     /// Force acting on the post, N.
     pub force: Vec3,
-    /// Point of action in the 3D-model frame [seen in DCS], m.
+    /// Point of action, m. Whether it is in the 3D-model frame or the CG frame
+    /// is \[unverified\].
     pub point: Vec3,
     /// Integrity factor.
     pub integrity: f64,

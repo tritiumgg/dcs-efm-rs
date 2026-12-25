@@ -277,8 +277,10 @@ fn tail(frame: &[&Call]) -> Vec<u32> {
 
 /// Each fixture frame after the spawn frame that ends with `ed_fm_simulate`:
 /// whether it reads [`GROUND_TAIL`] after 8 and 108, and whether the ground has
-/// pushed back by the next frame. The ground pushes back in a frame whose `ed_fm_set_current_state`
-/// acceleration is not free fall (`ay` -9.81); the accelerations lag one frame.
+/// pushed back by the next frame. The ground pushes on the step that ends in a
+/// frame whose `ed_fm_set_current_state` acceleration is not free fall (`ay`
+/// -9.81): a frame's acceleration is the velocity change from the previous frame's
+/// state to this frame's, with no lag. The reads start one frame before that frame.
 fn tails_and_contact(name: &str) -> Vec<(u64, bool, bool)> {
     let log = std::fs::read_to_string(Path::new(FIXTURES).join(name)).unwrap();
     let mut calls = Vec::new();

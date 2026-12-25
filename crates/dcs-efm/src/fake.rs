@@ -536,6 +536,9 @@ impl<'h, T: Efm> FakeDcs<'h, T> {
         };
     }
 
+    /// DCS calls `ed_fm_change_mass` once per frame while it returns false [seen in
+    /// DCS 2.9.33.31054 and 2.9.34.31370: every fixture]; that it calls again in
+    /// the same frame while it returns true is \[unverified\].
     fn change_mass_loop(&self, out: &mut FrameOut) {
         for _ in 0..self.loop_limit {
             let mut v = [0.0f64; 7];

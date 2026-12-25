@@ -83,7 +83,7 @@ pub const MAX_SAMPLED_PER_FRAME: u64 = 10_000;
 /// Exports whose every call is written: life cycle, input, fuel set, damage, flags and
 /// properties. DCS makes these at spawn or on events [seen in DCS for those probed;
 /// unverified for the rest]; `ed_fm_set_command` repeats every 17 ms for a held key
-/// [seen in DCS]. In the committed traces, a frame holds at most 6 `ed_fm_set_command`
+/// \[unverified\]. In the committed traces, a frame holds at most 6 `ed_fm_set_command`
 /// calls, the spawn commands (`fixtures/dcs/`) [seen in DCS 2.9.33.31054]; these are
 /// not capped. Every other export may come every frame and is sampled.
 pub const ALWAYS: [Export; 19] = [

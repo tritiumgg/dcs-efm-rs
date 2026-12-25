@@ -11,8 +11,9 @@
 
 use crate::types::{Quat, Vec3};
 
-/// Standard gravity DCS uses, in m/s2. DCS reports (0, -g, 0) in free fall with
-/// g = 9.81 [seen in DCS], to three digits.
+/// DCS's gravity, in m/s2: 9.81, not standard gravity (9.80665). DCS reports
+/// (0, -g, 0) in free fall with g = 9.81 [seen in DCS 2.9.34:
+/// `fixtures/dcs/fixed-hot.log`; `tests/trace_integrator.rs`].
 pub const G: f64 = 9.81;
 
 /// Converts a DCS body or world vector to aerospace axes: `(a, b, c) -> (a, c, -b)`.

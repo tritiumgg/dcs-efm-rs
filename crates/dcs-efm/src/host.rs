@@ -4,8 +4,9 @@
 //! the [`Efm`] and writes DCS's answer back in DCS axes. [`export_efm!`] makes one C
 //! export per method; [`FakeDcs`](crate::fake::FakeDcs) calls them directly.
 //!
-//! All calls arrive on one thread [seen in DCS]; the mutex keeps the code sound if
-//! they do not.
+//! Most calls arrive on one thread, but `ed_fm_set_fc3_cockpit_draw_args_v2` also
+//! comes from a second one [seen in DCS 2.9.33: `fixtures/dcs/cold.log`]. The mutex
+//! covers calls from both.
 
 #![allow(unsafe_code)]
 
