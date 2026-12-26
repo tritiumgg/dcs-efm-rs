@@ -146,9 +146,10 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- efm-probe-inertia is efm-probe-fixed with a fourth moment_of_inertia value of
 -- 1000 (product_of_inertia, a test value); every other type sets 0. The EFM's
 -- mass call carries only the three diagonal inertias [seen in DCS 2.9.33.31054
--- and 2.9.34.31370: every log in fixtures/dcs/]; whether DCS's rotation uses the
--- fourth value, and with which sign, is [unverified]. The probe's inertia mode
--- shows it in an air start.
+-- and 2.9.34.31370: every log in fixtures/dcs/], yet DCS's rotation uses the
+-- fourth value L as the tensor entry -L between its forward and up axes [seen in
+-- DCS 2.9.34.31370: one flight with L = 1000, fixtures/dcs/air-inertia.log]. The
+-- probe's inertia mode shows it in an air start.
 -- Shape and wreck names are stock names in DCS's base install,
 -- Bazar/World/Shapes (read from ED's files), not test values.
 PROBE_VARIANTS =

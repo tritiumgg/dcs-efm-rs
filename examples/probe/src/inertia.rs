@@ -4,11 +4,13 @@
 //!
 //! Why: `ed_fm_set_current_mass_state` carries only the three diagonal inertias,
 //! never a product of inertia [seen in DCS 2.9.33.31054 and 2.9.34.31370: the
-//! call's fields in every log in `fixtures/dcs/`]. Whether DCS's rotation uses the
-//! fourth `moment_of_inertia` value of the type's Lua, and with which sign, is
-//! \[unverified\]. A roll moment about the forward axis gives a yaw acceleration only
-//! through a tensor entry between the forward and up axes, so the yaw rate after
-//! the moment shows that entry's sign, or that DCS uses none. The type
+//! call's fields in every log in `fixtures/dcs/`]. A roll moment about the forward
+//! axis gives a yaw acceleration only through a tensor entry between the forward
+//! and up axes, so the yaw rate after the moment shows that entry's sign, or that
+//! DCS uses none. DCS's rotation uses the fourth `moment_of_inertia` value `L` of
+//! the type's Lua as the entry `-L` [seen in DCS 2.9.34.31370: one flight with
+//! `L` = 1000, `fixtures/dcs/air-inertia.log`;
+//! `crates/dcs-efm/tests/trace_inertia.rs`]. The type
 //! `efm-probe-inertia` sets that fourth value; every other probe type sets 0.
 //!
 //! The mode is armed by an internal fuel within

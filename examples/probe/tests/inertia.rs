@@ -275,9 +275,11 @@ fn unrotate(q: Q, v: V3) -> V3 {
 /// with the gyroscopic term at the old rate, `w1 = w0 + R0 I^-1 (M - wb0 x I wb0)
 /// dt`, and the attitude turns by the old body rate, `q1 = q0 exp(wb0 dt)` [seen
 /// in DCS 2.9.34.31370: `fixtures/dcs/fixed-hot.log`;
-/// `crates/dcs-efm/tests/trace_integrator.rs`]. That DCS adds the DLL's moment as
-/// `M` is \[unverified\]. `entry` is the tensor entry between the forward and up
-/// axes. Each step applies the moment the probe returned in the step before.
+/// `crates/dcs-efm/tests/trace_integrator.rs`], with the DLL's moment as `M`
+/// [seen in DCS 2.9.34.31370: `fixtures/dcs/air-inertia.log`;
+/// `crates/dcs-efm/tests/trace_inertia.rs`]. `entry` is the tensor entry between
+/// the forward and up axes. Each step applies the moment the probe returned in the
+/// step before.
 fn predict(entry: f64, gyroscopic: bool, steps: usize) -> Vec<(f64, V3)> {
     let [ixx, iyy, izz] = LUA_DIAGONAL;
     let i = [[ixx, entry, 0.0], [entry, iyy, 0.0], [0.0, 0.0, izz]];

@@ -274,6 +274,14 @@ pub struct BodyState {
 }
 
 /// `ed_fm_set_current_mass_state`: mass, CG and diagonal inertias only [seen in DCS].
+///
+/// DCS's rotation still uses a product of inertia: the fourth
+/// `moment_of_inertia` value `L` of the type's Lua, which this call never carries.
+/// DCS's tensor holds `-L` between its forward and up axes. In these body axes
+/// (x forward, y right, z down) that is the tensor entry `+L` between x and z, and
+/// the product of inertia `Ixz = sum(m x z)` is `-L`; so a model with product
+/// `Ixz` writes `L = -Ixz` in its Lua [seen in DCS 2.9.34.31370: one flight with
+/// `L` = 1000, `fixtures/dcs/air-inertia.log`; `tests/trace_inertia.rs`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MassState {
     /// Mass, kg.
