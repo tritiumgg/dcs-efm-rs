@@ -6,18 +6,22 @@
 //! load in any other frame. It falls free from frame 1 to ground contact in frame
 //! 1,645.
 //!
-//! The answer, from this one flight, one build and one Lua value:
+//! What this one flight, one build and one Lua value show:
 //!
 //! - DCS's rotation uses the fourth value. The mass call never carries it.
-//! - The inertia tensor DCS uses has the entry `-L` between its forward and up
-//!   axes, where `L` is the Lua's fourth value: -1000 here.
-//! - In the binding's body axes (x forward, y right, z down), the tensor entry
-//!   between x and z is `+L`, and the product of inertia `Ixz = sum(m x z)` is
-//!   `-L` (the tensor holds `-Ixz`). So a model with product of inertia `Ixz` in
-//!   the binding's axes writes `L = -Ixz` in its Lua; a model with `Pxy = sum(m x
-//!   y)` in DCS's axes writes `L = Pxy`.
+//! - The Lua value 1000 gives the entry -1000 between DCS's forward and up axes
+//!   in the inertia tensor DCS uses.
 //!
-//! [`the_lua_value_maps_to_the_binding_axes`] checks the mapping with point
+//! That a Lua value `L` gives the entry `-L` for a negative `L`, another size or
+//! another DCS build is \[unverified\]. If it does, it follows from the axes that
+//! in the binding's body axes (x forward, y right, z down) the tensor entry
+//! between x and z is `+L`, and the product of inertia `Ixz = sum(m x z)` is `-L`
+//! (the tensor holds `-Ixz`). A model with product of inertia `Ixz` in the
+//! binding's axes then writes `L = -Ixz`, and one with `Pxy = sum(m x y)` in DCS's
+//! axes writes `L = Pxy`. A model with a positive `Ixz` needs a negative `L`,
+//! which has not flown.
+//!
+//! [`the_lua_value_maps_to_the_binding_axes`] checks the axis mapping with point
 //! masses. Frames count from the spawn's `ed_fm_configure`, which is frame 0 of
 //! this log. Step `n` goes from the state DCS reports in frame `n - 1` to the one
 //! in frame `n`.
@@ -44,8 +48,8 @@ const STEPS: RangeInclusive<u64> = 327..=590;
 const LUA_FOURTH: f64 = 1000.0;
 
 /// The tensor entry between the binding's x (forward) and z (down) axes that
-/// the Lua's fourth value gives, kg m2: `+L`. In DCS's axes the entry between
-/// forward and up is `-L`.
+/// the Lua's fourth value of 1000 gives, kg m2. In DCS's axes the entry between
+/// forward and up is -1000.
 const ENTRY_XZ: f64 = LUA_FOURTH;
 
 type Mat = [[f64; 3]; 3];
