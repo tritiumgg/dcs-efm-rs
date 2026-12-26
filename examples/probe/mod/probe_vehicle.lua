@@ -109,8 +109,9 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- posts name (read from ED's files), as ED's AH-64D posts name wheel cells (read
 -- from ED's files); efm-probe-wheels holds a roll of 0.016 rad from 5 s after a
 -- ground spawn, with load reported on the nose post only [seen in DCS
--- 2.9.34.31370]. efm-probe-shell and efm-probe-fixed have a damage table of
--- exactly their shell's cells; the other MI-24W types lack PWD. With those
+-- 2.9.34.31370]. efm-probe-shell, efm-probe-fixed and the types built on it
+-- have a damage table of exactly their shell's cells; efm-probe,
+-- efm-probe-wheels and efm-probe-detach lack PWD. With those
 -- MI-24W cells, dcs.log reports "No property record for cell "PWD"" and "Corrupt
 -- damage model" [seen in DCS 2.9.34.31370]. efm-probe-detach is efm-probe-wheels
 -- with a damage table for a tail that fails first: every cell critical_damage 100
@@ -142,6 +143,12 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- fails, DCS sets draw argument 81 to 1 and the shape's tail boom breaks off
 -- [seen in DCS 2.9.34.31370] (fixtures/dcs/detach-fixed.log,
 -- detach-fixed-tail.txt).
+-- efm-probe-inertia is efm-probe-fixed with a fourth moment_of_inertia value of
+-- 1000 (product_of_inertia, a test value); every other type sets 0. The EFM's
+-- mass call carries only the three diagonal inertias [seen in DCS 2.9.33.31054
+-- and 2.9.34.31370: every log in fixtures/dcs/]; whether DCS's rotation uses the
+-- fourth value, and with which sign, is [unverified]. The probe's inertia mode
+-- shows it in an air start.
 -- Shape and wreck names are stock names in DCS's base install,
 -- Bazar/World/Shapes (read from ED's files), not test values.
 PROBE_VARIANTS =
@@ -246,6 +253,23 @@ PROBE_VARIANTS =
 		},
 	},
 	{
+		name          = "efm-probe-inertia",
+		display_name  = "EFM Probe Inertia",
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		damage        = probe_damage(MI24W_FIXED_CELLS, "mi-24v-tail"),
+		product_of_inertia = 1000.0, -- test value, kg m^2: the fourth moment_of_inertia value
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
+		-- pos repeats the gear positions above; the left wheel mirrors main_gear_pos.
+		suspension    =
+		{
+			probe_wheel(0, 1, 83, {collision_shell_name = "FRONT_WHEEL", pos = {3.0, -1.0, 0.0}}), -- pos: test value, m
+			probe_wheel(5, 6, 84, {collision_shell_name = "LEFT_WHEEL", pos = {-1.0, -1.0, -1.0}}), -- pos: test value, m
+			probe_wheel(3, 4, 85, {collision_shell_name = "RIGHT_WHEEL", pos = {-1.0, -1.0, 1.0}}), -- pos: test value, m
+		},
+	},
+	{
 		name          = "efm-probe-detach",
 		display_name  = "EFM Probe Detach",
 		shape         = "MI-24W",
@@ -287,7 +311,7 @@ local function add_probe(v)
 	local fm =
 	{
 		center_of_mass    = {0.0, 0.0, 0.0}, -- test value, m
-		moment_of_inertia = {2000.0, 10000.0, 10000.0, 0.0}, -- test value, kg m^2: Ixx, Iyy, Izz, Ixy
+		moment_of_inertia = {2000.0, 10000.0, 10000.0, v.product_of_inertia or 0.0}, -- test values, kg m^2: forward, up and right axes, then the variant's fourth value
 		suspension        = v.suspension,
 	}
 

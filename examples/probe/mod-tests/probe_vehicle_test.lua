@@ -278,3 +278,32 @@ test("no other type's damage cells have args", function()
 		end
 	end
 end)
+
+test("efm-probe-inertia is efm-probe-fixed with a fourth moment_of_inertia value of 1000", function()
+	local v = assert(variant("efm-probe-inertia"), "no variant efm-probe-inertia")
+	local f = assert_like_fixed(v)
+	assert(v.cockpit == f.cockpit, "cockpit " .. tostring(v.cockpit))
+	assert(v.life == f.life, "life " .. tostring(v.life))
+	local t = assert(added("efm-probe-inertia"), "add_aircraft did not get efm-probe-inertia")
+	assert(t.sound_name == added("efm-probe-fixed").sound_name, "sound_name " .. tostring(t.sound_name))
+	local i = v.fm.moment_of_inertia
+	-- Test values: forward, up and right axes, then the fourth value.
+	local want = {2000.0, 10000.0, 10000.0, 1000.0}
+	assert(#i == 4, #i .. " moment_of_inertia values")
+	for k = 1, 4 do
+		assert(i[k] == want[k], "moment_of_inertia[" .. k .. "] " .. tostring(i[k]))
+	end
+end)
+
+test("every other type sets a fourth moment_of_inertia value of 0", function()
+	local f = assert(variant("efm-probe-fixed"), "no variant efm-probe-fixed").fm.moment_of_inertia
+	for _, v in ipairs(PROBE_VARIANTS) do
+		if v.name ~= "efm-probe-inertia" then
+			local i = v.fm.moment_of_inertia
+			assert(#i == 4 and i[4] == 0, v.name .. " moment_of_inertia[4] " .. tostring(i[4]))
+			for k = 1, 3 do
+				assert(i[k] == f[k], v.name .. " moment_of_inertia[" .. k .. "] " .. tostring(i[k]))
+			end
+		end
+	end
+end)

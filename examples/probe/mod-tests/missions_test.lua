@@ -527,3 +527,50 @@ test("t6-probe-hot stays without triggers, zones or statics", function()
 	assert(next(m.trigrules) == nil and next(m.triggers.zones) == nil, "t6-probe-hot has a trigger or zone")
 	assert(m.coalition.blue.country[1].static == nil, "t6-probe-hot has a static")
 end)
+
+local AIR_INERTIA = "probe-air-inertia"
+
+-- The value of INERTIA_FUEL_KG in the probe's inertia.rs, read from the source,
+-- so the mission's fuel cannot drift from the constant that arms the inertia mode.
+local function inertia_fuel_kg()
+	local f = assert(io.open(MOD_DIR .. "/../src/inertia.rs", "rb"))
+	local src = f:read("*a")
+	f:close()
+	local v = src:match("pub const INERTIA_FUEL_KG: f64 = ([%d%.]+);")
+	return assert(tonumber(v), "inertia.rs defines no INERTIA_FUEL_KG")
+end
+
+test(AIR_INERTIA .. " flies efm-probe-inertia with INERTIA_FUEL_KG of fuel", function()
+	local u = only_unit(load_global(mission_src(AIR_INERTIA) .. "/mission", "mission"))
+	assert(u.type == "efm-probe-inertia", "type " .. tostring(u.type))
+	local kg = inertia_fuel_kg()
+	assert(kg == 110, "INERTIA_FUEL_KG " .. kg) -- 110 kg, a test value
+	assert(u.payload.fuel == kg, "fuel " .. tostring(u.payload.fuel))
+end)
+
+test(AIR_INERTIA .. " is t7-probe-air's air start in calm air", function()
+	local m = load_global(mission_src(AIR_INERTIA) .. "/mission", "mission")
+	local a = load_global(mission_src("t7-probe-air") .. "/mission", "mission")
+	local u, au = only_unit(m), only_unit(a)
+	for _, k in ipairs({"x", "y", "alt", "alt_type", "speed", "heading"}) do
+		assert(u[k] == au[k], "unit " .. k .. " " .. tostring(u[k]))
+	end
+	-- 500 m, a test value: a fall from there lasts about 10 s, past the moment's
+	-- window and the seconds after it.
+	assert(u.alt == 500 and u.alt_type == "BARO", "alt " .. tostring(u.alt))
+	local g = m.coalition.blue.country[1].helicopter.group[1]
+	local p = g.route.points[1]
+	assert(p.type == "Turning Point" and p.action == "Turning Point", "point type " .. tostring(p.type))
+	assert(p.alt == u.alt, "point alt " .. tostring(p.alt))
+	assert(m.theatre == a.theatre, "theatre " .. tostring(m.theatre))
+	local w = m.weather
+	for _, k in ipairs({"atGround", "at2000", "at8000"}) do
+		assert(w.wind[k].speed == 0, "wind " .. k .. " " .. tostring(w.wind[k].speed))
+	end
+	assert(w.groundTurbulence == 0, "groundTurbulence " .. tostring(w.groundTurbulence))
+end)
+
+test(AIR_INERTIA .. " has no trigger", function()
+	local m = load_global(mission_src(AIR_INERTIA) .. "/mission", "mission")
+	assert(next(m.trigrules) == nil and next(m.trig.funcStartup) == nil and next(m.trig.func) == nil, AIR_INERTIA .. " has a trigger")
+end)

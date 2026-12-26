@@ -28,11 +28,15 @@
 //! Draw arguments: a draw-argument call's `D` line ([`draw`]) is written when the
 //! call's `C` line is, under the same rule, before it. A start with the marker
 //! fuel [`draw::DRAW_FUEL_KG`] arms the [`draw`] marker mode.
+//!
+//! An air start with the marker fuel [`inertia::INERTIA_FUEL_KG`] arms the
+//! [`inertia`] mode, which returns one roll moment for a short time.
 
 #![deny(unsafe_code)]
 
 pub mod draw;
 pub mod format;
+pub mod inertia;
 pub mod lift;
 pub mod paths;
 pub mod sink;
@@ -52,6 +56,7 @@ use dcs_efm::{
 use crate::draw::Draw;
 
 use crate::format::{Header, Schemas, Stamp};
+use crate::inertia::Inertia;
 use crate::lift::Lift;
 use crate::sink::{BUFFER_BYTES, Sink};
 
@@ -271,13 +276,14 @@ fn written(e: Export, frame: u64, count: bool) -> bool {
 }
 
 /// The probe's flight model: neutral answers (zero loads, no mass change, every
-/// parameter 0, no balance) unless the [`lift`] mode is armed; then only the loads
-/// change. It reports its internal fuel: the mission's fuel plus every amount
+/// parameter 0, no balance) unless the [`lift`] or [`inertia`] mode is armed; then
+/// only the loads change. It reports its internal fuel: the mission's fuel plus every amount
 /// refueled, or plus half of each amount when the start call finds
 /// [`REFUEL_HALF_FUEL_KG`]. The [`draw`] marker mode writes the draw arguments.
-/// Each instance keeps its own lift, fuel and draw state.
+/// Each instance keeps its own lift, inertia, fuel and draw state.
 pub struct Probe {
     lift: Lift,
+    inertia: Inertia,
     fuel: f64,
     /// Whether the start call armed the half-report fuel mode.
     half: bool,
@@ -326,6 +332,7 @@ impl Efm for Probe {
         }
         Probe {
             lift: Lift::NEUTRAL,
+            inertia: Inertia::NEUTRAL,
             fuel: f64::NAN,
             half: false,
             draw: RefCell::new(Draw::new()),
@@ -352,6 +359,7 @@ impl Efm for Probe {
 
     fn start(&mut self, kind: StartKind) {
         self.lift.start(kind);
+        self.inertia.start(self.fuel, kind);
         self.draw.get_mut().start(self.fuel);
         self.half = (self.fuel - REFUEL_HALF_FUEL_KG).abs() <= lift::ARM_TOLERANCE_KG;
         COUNTERS
@@ -371,8 +379,14 @@ impl Efm for Probe {
         self.lift.set_surface(s);
     }
 
+    /// The lift mode arms only on a ground start and the inertia mode only on an
+    /// air start, so at most one is armed.
     fn simulate(&mut self, dt: f64) -> Loads {
-        self.lift.step(dt)
+        if self.inertia.armed() {
+            self.inertia.step(dt)
+        } else {
+            self.lift.step(dt)
+        }
     }
 
     fn draw_args(&self, out: &mut DrawArgs<'_>) {
