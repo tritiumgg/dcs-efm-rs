@@ -12,7 +12,8 @@
 //! flight, `fixtures/dcs/air-inertia.log`;
 //! `crates/dcs-efm/tests/trace_inertia.rs`]; for other values and builds the
 //! entry is \[unverified\]. The type
-//! `efm-probe-inertia` sets that fourth value; every other probe type sets 0.
+//! `efm-probe-inertia` sets that fourth value, `efm-probe-inertia-neg` sets -500
+//! (a test value), and every other probe type sets 0.
 //!
 //! The mode is armed by an internal fuel within
 //! [`ARM_TOLERANCE_KG`] of [`INERTIA_FUEL_KG`] at the start call, in an air
