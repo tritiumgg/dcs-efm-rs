@@ -144,13 +144,14 @@ FIXED_DETACH_DAMAGE[55].args = {81}
 -- [seen in DCS 2.9.34.31370] (fixtures/dcs/detach-fixed.log,
 -- detach-fixed-tail.txt).
 -- efm-probe-inertia is efm-probe-fixed with a fourth moment_of_inertia value of
--- 1000 (product_of_inertia, a test value); every other type sets 0. The EFM's
+-- 1000 (product_of_inertia, a test value); efm-probe-inertia-neg is
+-- efm-probe-inertia with -500 (a test value); every other type sets 0. The EFM's
 -- mass call carries only the three diagonal inertias [seen in DCS 2.9.33.31054
 -- and 2.9.34.31370: every log in fixtures/dcs/], yet DCS's rotation used this
 -- type's fourth value, 1000, as the tensor entry -1000 between its forward and up
 -- axes [seen in DCS 2.9.34.31370: one flight, fixtures/dcs/air-inertia.log]; for
--- other values and builds the entry is [unverified]. The probe's inertia mode
--- shows it in an air start.
+-- other values, -500 among them, and builds the entry is [unverified]. The
+-- probe's inertia mode shows it in an air start.
 -- Shape and wreck names are stock names in DCS's base install,
 -- Bazar/World/Shapes (read from ED's files), not test values.
 PROBE_VARIANTS =
@@ -261,6 +262,23 @@ PROBE_VARIANTS =
 		wreck         = "mi-24w-oblomok",
 		damage        = probe_damage(MI24W_FIXED_CELLS, "mi-24v-tail"),
 		product_of_inertia = 1000.0, -- test value, kg m^2: the fourth moment_of_inertia value
+		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
+		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
+		-- pos repeats the gear positions above; the left wheel mirrors main_gear_pos.
+		suspension    =
+		{
+			probe_wheel(0, 1, 83, {collision_shell_name = "FRONT_WHEEL", pos = {3.0, -1.0, 0.0}}), -- pos: test value, m
+			probe_wheel(5, 6, 84, {collision_shell_name = "LEFT_WHEEL", pos = {-1.0, -1.0, -1.0}}), -- pos: test value, m
+			probe_wheel(3, 4, 85, {collision_shell_name = "RIGHT_WHEEL", pos = {-1.0, -1.0, 1.0}}), -- pos: test value, m
+		},
+	},
+	{
+		name          = "efm-probe-inertia-neg",
+		display_name  = "EFM Probe Inertia Neg",
+		shape         = "MI-24W",
+		wreck         = "mi-24w-oblomok",
+		damage        = probe_damage(MI24W_FIXED_CELLS, "mi-24v-tail"),
+		product_of_inertia = -500.0, -- test value, kg m^2: the fourth moment_of_inertia value
 		main_gear_pos = {-1.0, -1.0, 1.0}, -- test value, m
 		nose_gear_pos = {3.0, -1.0, 0.0}, -- test value, m (nose wheel)
 		-- pos repeats the gear positions above; the left wheel mirrors main_gear_pos.

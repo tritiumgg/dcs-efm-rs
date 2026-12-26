@@ -35,6 +35,9 @@ const LUA_DIAGONAL: [f64; 3] = [2000.0, 10000.0, 10000.0];
 /// The fourth `moment_of_inertia` value of `efm-probe-inertia`'s Lua, kg m2. Test
 /// value, as in `probe_vehicle.lua`.
 const LUA_FOURTH: f64 = 1000.0;
+/// The fourth `moment_of_inertia` value of `efm-probe-inertia-neg`'s Lua, kg m2.
+/// Test value, as in `probe_vehicle.lua`.
+const LUA_FOURTH_NEG: f64 = -500.0;
 
 fn install(root: &Path) -> CString {
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
@@ -313,16 +316,21 @@ fn predict(entry: f64, gyroscopic: bool, steps: usize) -> Vec<(f64, V3)> {
     out
 }
 
-/// The body rates at the moment's end and 1 s after it, for a tensor entry
-/// between the forward and up axes of `-LUA_FOURTH`, 0 and `+LUA_FOURTH`, with and
-/// without the gyroscopic term.
-fn predictions(gyroscopic: bool) -> [[V3; 2]; 3] {
+/// The body rates at the moment's end and 1 s after it, for each tensor entry
+/// between the forward and up axes in `entries`, with or without the gyroscopic
+/// term.
+fn predictions_for(entries: [f64; 3], gyroscopic: bool) -> [[V3; 2]; 3] {
     let steps = ((MOMENT_OFF_S + 1.0) / SPAWN_DT) as usize + 1;
-    [-LUA_FOURTH, 0.0, LUA_FOURTH].map(|e| {
+    entries.map(|e| {
         let run = predict(e, gyroscopic, steps);
         let at = |time: f64| run.iter().find(|(t, _)| *t >= time).unwrap().1;
         [at(MOMENT_OFF_S + SPAWN_DT), at(MOMENT_OFF_S + 1.0)]
     })
+}
+
+/// [`predictions_for`] the tensor entries `-LUA_FOURTH`, 0 and `+LUA_FOURTH`.
+fn predictions(gyroscopic: bool) -> [[V3; 2]; 3] {
+    predictions_for([-LUA_FOURTH, 0.0, LUA_FOURTH], gyroscopic)
 }
 
 #[test]
@@ -346,6 +354,44 @@ fn the_three_tensor_entries_give_yaw_rates_far_apart() {
         for c in 0..3 {
             assert!(
                 (p[c][k][1] - no_gyro[c][k][1]).abs() < 0.01 * 0.01,
+                "{p:?} {no_gyro:?}"
+            );
+        }
+        // The roll rate stays small.
+        assert!(p[1][k][0] > 0.1 && p[1][k][0] < 0.2, "{p:?}");
+    }
+}
+
+/// The tensor entries for `efm-probe-inertia-neg`'s Lua: +500 if DCS negates the
+/// fourth value as it did 1000, 0 if it ignores it, and -500 if it keeps its sign.
+/// Which one DCS uses is [unverified]; this predicts each.
+#[test]
+fn the_tensor_entries_for_the_negative_value_give_yaw_rates_far_apart() {
+    let entries = [-LUA_FOURTH_NEG, 0.0, LUA_FOURTH_NEG];
+    let p = predictions_for(entries, true);
+    let no_gyro = predictions_for(entries, false);
+    let big = predictions(true);
+    for (e, [end, later]) in entries.iter().zip(p) {
+        println!("entry {e:+}: body rates at the end {end:?}, 1 s later {later:?}");
+    }
+    // DCS passes rates as doubles; even a float's rounding, 1.5e-8 rad/s at
+    // 0.2 rad/s, is far below the gaps.
+    const ROUNDING: f64 = 1.5e-8;
+    for k in 0..2 {
+        let yaw = |c: usize| p[c][k][1];
+        // A positive entry gives a negative rate about up (nose right), a negative
+        // one a positive rate (nose left), and no entry gives no yaw at all.
+        assert!(yaw(0) < -0.005 && yaw(2) > 0.005, "{p:?}");
+        assert_eq!(yaw(1), 0.0);
+        assert!((yaw(1) - yaw(0)).min(yaw(2) - yaw(1)) > 1e5 * ROUNDING);
+        // The entries of size 500 yaw less than those of size 1000, by more than
+        // a float's rounding, so the two flights also tell the sizes apart.
+        assert!(big[2][k][1] - yaw(0) < -1e5 * ROUNDING, "{p:?} {big:?}");
+        assert!(big[0][k][1] - yaw(2) > 1e5 * ROUNDING, "{p:?} {big:?}");
+        // The gyroscopic term moves the yaw rate by under 1 % of the gap.
+        for c in 0..3 {
+            assert!(
+                (p[c][k][1] - no_gyro[c][k][1]).abs() < 0.01 * 0.005,
                 "{p:?} {no_gyro:?}"
             );
         }

@@ -279,26 +279,70 @@ test("no other type's damage cells have args", function()
 	end
 end)
 
-test("efm-probe-inertia is efm-probe-fixed with a fourth moment_of_inertia value of 1000", function()
-	local v = assert(variant("efm-probe-inertia"), "no variant efm-probe-inertia")
-	local f = assert_like_fixed(v)
-	assert(v.cockpit == f.cockpit, "cockpit " .. tostring(v.cockpit))
-	assert(v.life == f.life, "life " .. tostring(v.life))
-	local t = assert(added("efm-probe-inertia"), "add_aircraft did not get efm-probe-inertia")
-	assert(t.sound_name == added("efm-probe-fixed").sound_name, "sound_name " .. tostring(t.sound_name))
-	local i = v.fm.moment_of_inertia
-	-- Test values: forward, up and right axes, then the fourth value.
-	local want = {2000.0, 10000.0, 10000.0, 1000.0}
-	assert(#i == 4, #i .. " moment_of_inertia values")
-	for k = 1, 4 do
-		assert(i[k] == want[k], "moment_of_inertia[" .. k .. "] " .. tostring(i[k]))
+-- The inertia types and their four moment_of_inertia values. Test values: forward,
+-- up and right axes, then the fourth value.
+local INERTIA_TYPES =
+{
+	["efm-probe-inertia"] = {2000.0, 10000.0, 10000.0, 1000.0},
+	["efm-probe-inertia-neg"] = {2000.0, 10000.0, 10000.0, -500.0},
+}
+
+for name, want in pairs(INERTIA_TYPES) do
+	test(name .. " is efm-probe-fixed with a fourth moment_of_inertia value of " .. want[4], function()
+		local v = assert(variant(name), "no variant " .. name)
+		local f = assert_like_fixed(v)
+		assert(v.cockpit == f.cockpit, "cockpit " .. tostring(v.cockpit))
+		assert(v.life == f.life, "life " .. tostring(v.life))
+		local t = assert(added(name), "add_aircraft did not get " .. name)
+		assert(t.sound_name == added("efm-probe-fixed").sound_name, "sound_name " .. tostring(t.sound_name))
+		local i = v.fm.moment_of_inertia
+		assert(#i == 4, #i .. " moment_of_inertia values")
+		for k = 1, 4 do
+			assert(i[k] == want[k], "moment_of_inertia[" .. k .. "] " .. tostring(i[k]))
+		end
+	end)
+end
+
+-- Asserts that x and y are equal in full, tables key by key in both directions,
+-- except at the paths in `differ`, where they must differ.
+local function assert_same_but(x, y, differ, path)
+	path = path or ""
+	if differ[path] then
+		assert(x ~= y, path .. " is the same: " .. tostring(x))
+		return
 	end
+	if type(x) ~= "table" or type(y) ~= "table" then
+		assert(x == y, path .. ": " .. tostring(x) .. " ~= " .. tostring(y))
+		return
+	end
+	local keys = {}
+	for k in pairs(x) do keys[k] = true end
+	for k in pairs(y) do keys[k] = true end
+	for k in pairs(keys) do
+		assert_same_but(x[k], y[k], differ, path .. "/" .. tostring(k))
+	end
+end
+
+test("efm-probe-inertia-neg is efm-probe-inertia with only its names and fourth value changed", function()
+	local a = assert(variant("efm-probe-inertia"), "no variant efm-probe-inertia")
+	local b = assert(variant("efm-probe-inertia-neg"), "no variant efm-probe-inertia-neg")
+	assert_same_but(a, b, {
+		["/name"] = true,
+		["/display_name"] = true,
+		["/product_of_inertia"] = true,
+		["/fm/moment_of_inertia/4"] = true,
+	})
+	assert_same_but(added("efm-probe-inertia"), added("efm-probe-inertia-neg"), {
+		["/Name"] = true,
+		["/DisplayName"] = true,
+		["/shape_table_data/1/username"] = true,
+	})
 end)
 
 test("every other type sets a fourth moment_of_inertia value of 0", function()
 	local f = assert(variant("efm-probe-fixed"), "no variant efm-probe-fixed").fm.moment_of_inertia
 	for _, v in ipairs(PROBE_VARIANTS) do
-		if v.name ~= "efm-probe-inertia" then
+		if not INERTIA_TYPES[v.name] then
 			local i = v.fm.moment_of_inertia
 			assert(#i == 4 and i[4] == 0, v.name .. " moment_of_inertia[4] " .. tostring(i[4]))
 			for k = 1, 3 do

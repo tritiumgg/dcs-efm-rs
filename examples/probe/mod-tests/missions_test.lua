@@ -540,39 +540,86 @@ local function inertia_fuel_kg()
 	return assert(tonumber(v), "inertia.rs defines no INERTIA_FUEL_KG")
 end
 
-test(AIR_INERTIA .. " flies efm-probe-inertia with INERTIA_FUEL_KG of fuel", function()
-	local u = only_unit(load_global(mission_src(AIR_INERTIA) .. "/mission", "mission"))
-	assert(u.type == "efm-probe-inertia", "type " .. tostring(u.type))
-	local kg = inertia_fuel_kg()
-	assert(kg == 110, "INERTIA_FUEL_KG " .. kg) -- 110 kg, a test value
-	assert(u.payload.fuel == kg, "fuel " .. tostring(u.payload.fuel))
-end)
+-- The inertia missions and the type each flies.
+local INERTIA_MISSIONS = {
+	{ name = AIR_INERTIA, type_name = "efm-probe-inertia" },
+	{ name = "probe-air-inertia-neg", type_name = "efm-probe-inertia-neg" },
+}
 
-test(AIR_INERTIA .. " is t7-probe-air's air start in calm air", function()
-	local m = load_global(mission_src(AIR_INERTIA) .. "/mission", "mission")
-	local a = load_global(mission_src("t7-probe-air") .. "/mission", "mission")
-	local u, au = only_unit(m), only_unit(a)
-	for _, k in ipairs({"x", "y", "alt", "alt_type", "speed", "heading"}) do
-		assert(u[k] == au[k], "unit " .. k .. " " .. tostring(u[k]))
-	end
-	-- 500 m, a test value: a fall from there lasts about 10 s, past the moment's
-	-- window and the seconds after it.
-	assert(u.alt == 500 and u.alt_type == "BARO", "alt " .. tostring(u.alt))
-	local g = m.coalition.blue.country[1].helicopter.group[1]
-	local p = g.route.points[1]
-	assert(p.type == "Turning Point" and p.action == "Turning Point", "point type " .. tostring(p.type))
-	assert(p.alt == u.alt, "point alt " .. tostring(p.alt))
-	assert(m.theatre == a.theatre, "theatre " .. tostring(m.theatre))
-	local w = m.weather
-	for _, k in ipairs({"atGround", "at2000", "at8000"}) do
-		assert(w.wind[k].speed == 0, "wind " .. k .. " " .. tostring(w.wind[k].speed))
-	end
-	assert(w.groundTurbulence == 0, "groundTurbulence " .. tostring(w.groundTurbulence))
-end)
+for _, case in ipairs(INERTIA_MISSIONS) do
+	local name, type_name = case.name, case.type_name
+	test(name .. " flies " .. type_name .. " with INERTIA_FUEL_KG of fuel", function()
+		local u = only_unit(load_global(mission_src(name) .. "/mission", "mission"))
+		assert(u.type == type_name, "type " .. tostring(u.type))
+		local kg = inertia_fuel_kg()
+		assert(kg == 110, "INERTIA_FUEL_KG " .. kg) -- 110 kg, a test value
+		assert(u.payload.fuel == kg, "fuel " .. tostring(u.payload.fuel))
+	end)
 
-test(AIR_INERTIA .. " has no trigger", function()
-	local m = load_global(mission_src(AIR_INERTIA) .. "/mission", "mission")
-	assert(next(m.trigrules) == nil and next(m.trig.funcStartup) == nil and next(m.trig.func) == nil, AIR_INERTIA .. " has a trigger")
+	test(name .. " is t7-probe-air's air start in calm air", function()
+		local m = load_global(mission_src(name) .. "/mission", "mission")
+		local a = load_global(mission_src("t7-probe-air") .. "/mission", "mission")
+		local u, au = only_unit(m), only_unit(a)
+		for _, k in ipairs({"x", "y", "alt", "alt_type", "speed", "heading"}) do
+			assert(u[k] == au[k], "unit " .. k .. " " .. tostring(u[k]))
+		end
+		-- 500 m, a test value: a fall from there lasts about 10 s, past the moment's
+		-- window and the seconds after it.
+		assert(u.alt == 500 and u.alt_type == "BARO", "alt " .. tostring(u.alt))
+		local g = m.coalition.blue.country[1].helicopter.group[1]
+		local p = g.route.points[1]
+		assert(p.type == "Turning Point" and p.action == "Turning Point", "point type " .. tostring(p.type))
+		assert(p.alt == u.alt, "point alt " .. tostring(p.alt))
+		assert(m.theatre == a.theatre, "theatre " .. tostring(m.theatre))
+		local w = m.weather
+		for _, k in ipairs({"atGround", "at2000", "at8000"}) do
+			assert(w.wind[k].speed == 0, "wind " .. k .. " " .. tostring(w.wind[k].speed))
+		end
+		assert(w.groundTurbulence == 0, "groundTurbulence " .. tostring(w.groundTurbulence))
+	end)
+
+	test(name .. " has no trigger", function()
+		local m = load_global(mission_src(name) .. "/mission", "mission")
+		assert(next(m.trigrules) == nil and next(m.trig.funcStartup) == nil and next(m.trig.func) == nil, name .. " has a trigger")
+	end)
+end
+
+-- Asserts that x and y are equal in full, tables key by key in both directions,
+-- except at the paths in `differ`, where they must differ.
+local function assert_same_but(x, y, differ, path)
+	path = path or ""
+	if differ[path] then
+		assert(x ~= y, path .. " is the same: " .. tostring(x))
+		return
+	end
+	if type(x) ~= "table" or type(y) ~= "table" then
+		assert(x == y, path .. ": " .. tostring(x) .. " ~= " .. tostring(y))
+		return
+	end
+	local keys = {}
+	for k in pairs(x) do keys[k] = true end
+	for k in pairs(y) do keys[k] = true end
+	for k in pairs(keys) do
+		assert_same_but(x[k], y[k], differ, path .. "/" .. tostring(k))
+	end
+end
+
+test("probe-air-inertia-neg is probe-air-inertia with only its type and names changed", function()
+	local m = load_global(mission_src("probe-air-inertia-neg") .. "/mission", "mission")
+	local a = load_global(mission_src(AIR_INERTIA) .. "/mission", "mission")
+	local group = "/coalition/blue/country/1/helicopter/group/1"
+	assert_same_but(a, m, {
+		[group .. "/name"] = true,
+		[group .. "/units/1/name"] = true,
+		[group .. "/units/1/type"] = true,
+	})
+	for _, f in ipairs({"options", "theatre", "warehouses", "l10n/DEFAULT/dictionary", "l10n/DEFAULT/mapResource"}) do
+		local x = assert(io.open(mission_src(AIR_INERTIA) .. "/" .. f, "rb"))
+		local y = assert(io.open(mission_src("probe-air-inertia-neg") .. "/" .. f, "rb"))
+		assert(x:read("*a") == y:read("*a"), f .. " differs")
+		x:close()
+		y:close()
+	end
 end)
 
 -- The force-feedback missions: probe-hot-fixed with the marker fuel of one script.
