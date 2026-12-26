@@ -207,8 +207,13 @@ fn a_respawn_rearms_or_resets_the_mode() {
     // The first frame after the start call reads the step before it.
     assert_eq!(run[0].1.moment[0], ROLL_MOMENT_NM);
     assert_moment_window(&run[1..]);
-    // A ground start call disarms the mode.
+    dcs.release();
+    // A ground start call halfway through the window disarms the mode.
+    let mut dcs = FakeDcs::new(&HOST);
+    fly(&mut dcs, &root, StartKind::HotInAir, INERTIA_FUEL_KG, half);
     dcs.host().ed_fm_hot_start();
+    // The first frame after the start call reads the step before it.
+    assert_eq!(dcs.frame(&snap, SPAWN_DT).moment[0], ROLL_MOMENT_NM);
     for _ in 0..FRAMES {
         assert_eq!(dcs.frame(&snap, SPAWN_DT).moment, [0.0; 3]);
     }

@@ -351,7 +351,7 @@ impl Efm for Probe {
     }
 
     /// Adds `kg` to the reported fuel, or half of `kg` in the half-report mode. The
-    /// lift and draw modes keep what the start call armed.
+    /// lift, inertia and draw modes keep what the start call armed.
     fn refuel_add(&mut self, kg: f64) {
         let added = if self.half { 0.5 * kg } else { kg };
         self.fuel = self.internal_fuel() + added;
