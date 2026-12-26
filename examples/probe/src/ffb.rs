@@ -6,12 +6,25 @@
 //! ([`StartKind::Hot`]), within [`ARM_TOLERANCE_KG`] of [`CENTER_FUEL_KG`],
 //! [`STIFFNESS_FUEL_KG`] or [`SHAKE_FUEL_KG`]. Any other fuel, and any cold or air
 //! start, arms none. Each script is a table of [`Step`]s ([`CENTER_STEPS`],
-//! [`STIFFNESS_STEPS`], [`SHAKE_STEPS`]) and a pure function of model time
+//! [`STIFFNESS_STEPS`], [`SHAKE_STEPS`]) and a pure function of script time
 //! ([`Script::at`]): all 0 for [`QUIET_S`], then from all 0 a ramp to each step's
 //! values and a hold for the step's `hold_s`. The last step is all 0, and the
-//! script ends after its hold ([`Script::end_s`]). Model time is the sum of
-//! `ed_fm_simulate`'s `dt` from the start call, each `dt` counted as at most
-//! [`MAX_STEP_S`], so no step skips part of a script.
+//! script ends after its hold ([`Script::end_s`]).
+//!
+//! Script time is bounded by real time. Each `ed_fm_simulate` counts a step `h`:
+//! its `dt`, taken as 0 if not finite or negative and at most [`MAX_STEP_S`], and
+//! at most a real-time budget ([`Ffb::step`]). The budget grows by the real time
+//! that passed since the previous call and is capped at [`MAX_STEP_S`], so a pause
+//! or a loading screen banks no more than that; each call spends its `h`. A new
+//! instance starts with an empty budget, and a start call does not refill it.
+//! Script time is the sum of `h` from the start call, and every value moves by at
+//! most its rate times `h`. So under time acceleration, or when DCS runs steps
+//! back to back after a stall, the script runs slower than model time, never
+//! faster than real time: over any span of real time `T`, a value moves at most
+//! its rate times `T` plus [`MAX_STEP_S`]. At the usual step of 0.006 s, DCS runs
+//! two or three steps per rendered frame \[unverified\]; the budget covers that
+//! as long as a frame takes less than [`MAX_STEP_S`] (more than 20 frames per
+//! second).
 //!
 //! Every answer comes from [`limit`], whatever the script asks. The stick may be
 //! strong and may rest far from center when its spring comes on, so the limits
@@ -21,8 +34,7 @@
 //! - The target is all 0 when not armed, before [`QUIET_S`], from the script's end
 //!   on, and at a non-finite time. The answers then move to 0 under the rules
 //!   below; they never jump there.
-//! - Each value moves at most its rate times `dt` per call, with `dt` taken as 0
-//!   if not finite or negative and at most [`MAX_STEP_S`].
+//! - Each value moves at most its rate times the call's `h`.
 //! - A stiffness below [`SPRING_ON_STIFFNESS`] rises at most at
 //!   [`SPRING_ON_RATE`], so a spring comes on slowly on each axis.
 //! - The center moves toward its target only while the stiffness is at least
@@ -34,7 +46,7 @@
 //!
 //! The pedal ids (2134-2137) and the ids between the stick and pedal ids
 //! (2131-2133, not force feedback) always answer 0. Each start call starts its
-//! script again at model time 0 from the answers it finds, so a second start in
+//! script again at script time 0 from the answers it finds, so a second start in
 //! one spawn brings them to 0 under the same rules within [`QUIET_S`]. A new
 //! instance (`ed_fm_configure`) starts at all 0, and after `ed_fm_release` the
 //! binding answers 0.
@@ -44,7 +56,8 @@
 //! gives no units, signs or ranges: that the center runs from -1 to 1 over the
 //! stick's travel with +1 aft or right, that the stiffness and shake amplitude run
 //! from 0 to 1, and that the shake frequency is in Hz are \[unverified\]. The
-//! limits here are narrower than those ranges on purpose.
+//! center ([`MAX_CENTER`]) and the shake amplitude ([`MAX_SHAKE`]) are kept to
+//! half of those ranges on purpose; the stiffness may reach the full 1.
 //!
 //! Every number here is a made-up round test value.
 
@@ -59,7 +72,7 @@ pub const STIFFNESS_FUEL_KG: f64 = 170.0;
 /// The internal fuel that arms the shake script, kg. Test value.
 pub const SHAKE_FUEL_KG: f64 = 180.0;
 
-/// Model time from the start call during which the target is all 0, s. Test
+/// Script time from the start call during which the target is all 0, s. Test
 /// value.
 pub const QUIET_S: f64 = 10.0;
 /// Largest spring center either way. Test value.
@@ -70,21 +83,21 @@ pub const MAX_STIFFNESS: f64 = 1.0;
 pub const MAX_SHAKE: f64 = 0.5;
 /// Largest shake frequency, Hz \[unverified\]. Test value.
 pub const MAX_SHAKE_HZ: f64 = 32.0;
-/// Fastest the spring center moves, per second of model time. Test value.
+/// Fastest the spring center moves, per second of script time. Test value.
 pub const CENTER_RATE: f64 = 0.25;
 /// Fastest the spring stiffness moves from [`SPRING_ON_STIFFNESS`] up, and
-/// downward, per second of model time. Test value.
+/// downward, per second of script time. Test value.
 pub const STIFFNESS_RATE: f64 = 0.25;
 /// The stiffness at which a spring counts as on: below it, the stiffness rises at
 /// most at [`SPRING_ON_RATE`] and the center moves only toward 0. Test value.
 pub const SPRING_ON_STIFFNESS: f64 = 0.25;
 /// Fastest the spring stiffness rises below [`SPRING_ON_STIFFNESS`], per second
-/// of model time. Test value.
+/// of script time. Test value.
 pub const SPRING_ON_RATE: f64 = 0.05;
-/// Fastest the shake amplitude moves, per second of model time. Test value.
+/// Fastest the shake amplitude moves, per second of script time. Test value.
 pub const SHAKE_RATE: f64 = 0.25;
-/// Longest `dt` one call counts, s: in model time and in how far a value moves.
-/// Test value.
+/// Longest step one call counts, s, in script time and in how far a value
+/// moves, and the most real time the budget banks ([`Ffb::step`]). Test value.
 pub const MAX_STEP_S: f64 = 0.05;
 /// Slack below [`SPRING_ON_STIFFNESS`] that still counts as on, for rounding.
 const SPRING_ON_SLACK: f64 = 1e-12;
@@ -194,9 +207,9 @@ const fn center(pitch: f64, roll: f64) -> Step {
 }
 
 /// The center script, hands off the stick: the stiffness ramps to
-/// [`CENTER_STIFFNESS`] on both axes and holds for [`CENTER_FIRST_HOLD_S`], then the pitch center steps to each value and
-/// back to 0, then the roll center does the same. Arguments: pitch center, roll
-/// center. Test values.
+/// [`CENTER_STIFFNESS`] on both axes and holds for [`CENTER_FIRST_HOLD_S`], then
+/// the pitch center steps to each value and back to 0, then the roll center does
+/// the same. Arguments: pitch center, roll center. Test values.
 pub const CENTER_STEPS: [Step; 26] = [
     step(
         axis(0.0, CENTER_STIFFNESS, 0.0, 0.0),
@@ -389,7 +402,7 @@ impl Script {
             .find(|s| (fuel_kg - s.fuel_kg).abs() <= ARM_TOLERANCE_KG)
     }
 
-    /// Each step's hold: model time at its start and end, s, and the step.
+    /// Each step's hold: script time at its start and end, s, and the step.
     pub fn holds(&self) -> impl Iterator<Item = (f64, f64, Step)> + '_ {
         let mut t = QUIET_S;
         let mut prev = Answers::ZERO;
@@ -403,12 +416,12 @@ impl Script {
         })
     }
 
-    /// Model time at which the script ends: the end of its last hold, s.
+    /// Script time at which the script ends: the end of its last hold, s.
     pub fn end_s(&self) -> f64 {
         self.holds().last().map_or(QUIET_S, |(_, end, _)| end)
     }
 
-    /// The script's values at model time `t`, s: all 0 before [`QUIET_S`] and from
+    /// The script's values at script time `t`, s: all 0 before [`QUIET_S`] and from
     /// [`Script::end_s`] on, and all 0 for a non-finite `t`.
     pub fn at(&self, t: f64) -> Answers {
         let mut s = t - QUIET_S;
@@ -486,7 +499,7 @@ fn limit_axis(prev: &Axis, target: &Axis, h: f64) -> Axis {
     }
 }
 
-/// The answers after one `ed_fm_simulate` of `dt` seconds that ends at model time
+/// The answers after one `ed_fm_simulate` of `dt` seconds that ends at script time
 /// `t`, from the answers `prev` before it, toward the script's `target`, for a
 /// script that ends at `end_s`. The only source of the mode's answers.
 ///
@@ -531,7 +544,10 @@ pub fn limit(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ffb {
     script: Option<Script>,
+    /// Script time, s.
     t: f64,
+    /// Real time not yet spent, s, at most [`MAX_STEP_S`].
+    budget: f64,
     out: Answers,
 }
 
@@ -542,16 +558,17 @@ impl Default for Ffb {
 }
 
 impl Ffb {
-    /// Not armed, model time 0, all 0: a new instance.
+    /// Not armed, script time 0, an empty budget, all 0: a new instance.
     pub const NEUTRAL: Self = Self {
         script: None,
         t: 0.0,
+        budget: 0.0,
         out: Answers::ZERO,
     };
 
     /// The start call: arms the script that `fuel_kg` arms at a start of `kind`,
-    /// or none, and starts again from model time 0. The answers stay as they are,
-    /// so [`limit`] brings them to 0 during [`QUIET_S`].
+    /// or none, and starts again from script time 0. The answers and the budget
+    /// stay as they are, so [`limit`] brings the answers to 0 during [`QUIET_S`].
     pub fn start(&mut self, fuel_kg: f64, kind: StartKind) {
         self.script = Script::armed_by(fuel_kg, kind);
         self.t = 0.0;
@@ -562,16 +579,26 @@ impl Ffb {
         self.script
     }
 
-    /// `ed_fm_simulate`: one step of `dt` seconds. Model time advances by a finite,
-    /// positive `dt` only, by at most [`MAX_STEP_S`]. The answers become
-    /// [`limit`]'s.
-    pub fn step(&mut self, dt: f64) {
-        if dt.is_finite() && dt > 0.0 {
-            self.t += dt.min(MAX_STEP_S);
-        }
+    /// Script time, s.
+    pub fn time(&self) -> f64 {
+        self.t
+    }
+
+    /// `ed_fm_simulate`: one step of `dt` seconds of model time, `real_s` seconds
+    /// of real time after the previous call. The budget grows by `real_s` (0 if
+    /// not finite or negative) up to [`MAX_STEP_S`]; the step `h` is `dt` (0 if not
+    /// finite or negative) capped at [`MAX_STEP_S`] and at the budget. The call
+    /// spends `h`, adds it to the script time, and the answers become [`limit`]'s
+    /// for a step of `h`.
+    pub fn step(&mut self, dt: f64, real_s: f64) {
+        let pos = |x: f64| if x.is_finite() && x > 0.0 { x } else { 0.0 };
+        self.budget = (self.budget + pos(real_s)).min(MAX_STEP_S);
+        let h = pos(dt).min(MAX_STEP_S).min(self.budget);
+        self.budget -= h;
+        self.t += h;
         self.out = match self.script {
-            Some(s) => limit(true, self.t, s.end_s(), dt, &self.out, &s.at(self.t)),
-            None => limit(false, self.t, 0.0, dt, &self.out, &Answers::ZERO),
+            Some(s) => limit(true, self.t, s.end_s(), h, &self.out, &s.at(self.t)),
+            None => limit(false, self.t, 0.0, h, &self.out, &Answers::ZERO),
         };
     }
 

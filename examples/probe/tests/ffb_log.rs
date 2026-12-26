@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 use std::ffi::CString;
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use dcs_efm::fake::{DcsSnapshot, FakeDcs, SPAWN_DT};
 use dcs_efm::replay::{self, Line};
@@ -16,6 +18,23 @@ mod common;
 
 static HOST: Host<Probe> = Host::new();
 
+/// Real time as the test sets it, from a fixed start, so the script runs at
+/// model time however fast the test runs.
+static FAKE_NS: AtomicU64 = AtomicU64::new(0);
+static FAKE_BASE: OnceLock<Instant> = OnceLock::new();
+
+fn fake_now() -> Instant {
+    *FAKE_BASE.get_or_init(Instant::now) + Duration::from_nanos(FAKE_NS.load(Ordering::Relaxed))
+}
+
+fn use_fake_clock() {
+    HOST.with_instance(|p| {
+        if let Some(p) = p {
+            p.set_clock(fake_now);
+        }
+    });
+}
+
 /// Frames flown after the spawn frame: 24 s, through the stiffness script's
 /// second ramp (20 s to 23 s of model time), past the 18 s window.
 const FRAMES: u64 = 4_000;
@@ -26,11 +45,13 @@ fn a_changed_answer_is_logged_outside_the_sample() {
     let _root = common::TempDir(root.clone());
     let snap = DcsSnapshot::AT_REST;
     let mut dcs = FakeDcs::new(&HOST);
+    dcs.after_configure = use_fake_clock;
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
     std::fs::create_dir_all(&install).unwrap();
     let install_c = CString::new(install.to_str().unwrap()).unwrap();
     dcs.spawn(&install_c, StartKind::Hot, &snap, STIFFNESS_FUEL_KG);
     for i in 0..FRAMES {
+        FAKE_NS.fetch_add((SPAWN_DT * 1e9) as u64, Ordering::Relaxed);
         dcs.frame(&snap, SPAWN_DT);
         // Gives the writer time to empty the buffer, so no line is dropped.
         if i % 100 == 99 {
@@ -39,12 +60,14 @@ fn a_changed_answer_is_logged_outside_the_sample() {
     }
     dcs.release();
 
-    // The answers DCS reads in frame k: those after k steps.
+    // The answers DCS reads in frame k: those after the spawn frame's step, with
+    // no real time before it, and k - 1 steps after it.
     let mut m = Ffb::NEUTRAL;
     m.start(STIFFNESS_FUEL_KG, StartKind::Hot);
-    let mut want = vec![[0.0; 12]];
-    for _ in 0..FRAMES {
-        m.step(SPAWN_DT);
+    m.step(SPAWN_DT, 0.0);
+    let mut want = vec![[0.0; 12], FFB_IDS.map(|id| m.param(FmParam(id)))];
+    for _ in 1..FRAMES {
+        m.step(SPAWN_DT, SPAWN_DT);
         want.push(FFB_IDS.map(|id| m.param(FmParam(id))));
     }
 

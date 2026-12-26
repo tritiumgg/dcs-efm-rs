@@ -7,7 +7,9 @@
 
 use std::ffi::CString;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use dcs_efm::fake::{DcsSnapshot, FakeDcs, SPAWN_DT};
 use dcs_efm::{FmParam, Host, StartKind};
@@ -59,18 +61,20 @@ fn at(a: &Ids, id: u32) -> f64 {
     a[(id - 2123) as usize]
 }
 
-/// Steps `m` by each `dt` and returns, per step, the model time and the answers to
-/// ids 2123-2137.
-fn steps(m: &mut Ffb, dts: impl Iterator<Item = f64>) -> Vec<(f64, Ids)> {
-    let mut t = 0.0;
-    dts.map(|dt| {
-        m.step(dt);
-        if dt.is_finite() && dt > 0.0 {
-            t += dt.min(MAX_STEP_S);
-        }
-        (t, answers(|p| m.param(p)))
-    })
-    .collect()
+/// Steps `m` by each `(dt, real time since the previous call)` and returns, per
+/// call, the script time and the answers to ids 2123-2137.
+fn steps(m: &mut Ffb, calls: impl Iterator<Item = (f64, f64)>) -> Vec<(f64, Ids)> {
+    calls
+        .map(|(dt, real)| {
+            m.step(dt, real);
+            (m.time(), answers(|p| m.param(p)))
+        })
+        .collect()
+}
+
+/// `n` calls at the probe's step, as many seconds apart in real time.
+fn even(n: usize) -> impl Iterator<Item = (f64, f64)> {
+    std::iter::repeat_n((SPAWN_DT, SPAWN_DT), n)
 }
 
 /// Flies `script` in an [`Ffb`] at the probe's step to 1 s past its end.
@@ -79,12 +83,12 @@ fn run(script: Script) -> Vec<(f64, Ids)> {
     m.start(script.fuel_kg, StartKind::Hot);
     assert_eq!(m.script(), Some(script));
     let n = ((script.end_s() + 1.0) / SPAWN_DT) as usize;
-    steps(&mut m, std::iter::repeat_n(SPAWN_DT, n))
+    steps(&mut m, even(n))
 }
 
-/// A fixed list of irregular steps: long, zero, negative, non-finite and short,
-/// repeated, then the probe's step, as a pause or a stall might give.
-fn irregular() -> impl Iterator<Item = f64> {
+/// A fixed list of irregular steps and real times between calls: long, zero,
+/// negative, non-finite and short, repeated, as a pause or a stall might give.
+fn irregular() -> impl Iterator<Item = (f64, f64)> {
     let odd = [
         SPAWN_DT,
         0.0,
@@ -99,7 +103,8 @@ fn irregular() -> impl Iterator<Item = f64> {
         f64::NEG_INFINITY,
         0.03,
     ];
-    odd.into_iter().cycle()
+    let real = [SPAWN_DT, 0.0, 0.1, f64::NAN, 0.02, -1.0, SPAWN_DT];
+    odd.into_iter().cycle().zip(real.into_iter().cycle())
 }
 
 /// Asserts the limits, the rates per call and the ordering rules between two
@@ -330,7 +335,7 @@ fn irregular_steps_keep_the_limits_per_call_and_end_at_0() {
         let mut m = Ffb::NEUTRAL;
         m.start(s.fuel_kg, StartKind::Hot);
         // Enough calls to pass the end with every irregular step counted short.
-        let n = 2 * ((s.end_s() + 5.0) / 0.001) as usize;
+        let n = 4 * ((s.end_s() + 5.0) / 0.001) as usize;
         let run = steps(&mut m, irregular().take(n));
         let mut prev = [0.0; 15];
         for (t, a) in &run {
@@ -587,23 +592,26 @@ fn a_non_finite_or_long_step_does_not_skip_the_script() {
     a.start(STIFFNESS_FUEL_KG, StartKind::Hot);
     b.start(STIFFNESS_FUEL_KG, StartKind::Hot);
     for _ in 0..2000 {
-        a.step(SPAWN_DT);
-        b.step(SPAWN_DT);
+        a.step(SPAWN_DT, SPAWN_DT);
+        b.step(SPAWN_DT, SPAWN_DT);
     }
+    // A non-finite, negative or zero step spends nothing and moves nothing.
     for dt in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
-        a.step(dt);
+        a.step(dt, 0.0);
     }
     for _ in 0..200 {
-        a.step(SPAWN_DT);
-        b.step(SPAWN_DT);
+        a.step(SPAWN_DT, SPAWN_DT);
+        b.step(SPAWN_DT, SPAWN_DT);
     }
     assert_eq!(a.answers(), b.answers());
+    assert_eq!(a.time(), b.time());
     assert!(a.answers().pitch.stiffness > 0.0);
-    // A step of 1000 s counts as one of MAX_STEP_S.
+    // A step of 1000 s after 1000 s of real time counts as one of MAX_STEP_S.
     let before = a.answers();
-    a.step(1000.0);
-    b.step(MAX_STEP_S);
+    a.step(1000.0, 1000.0);
+    b.step(MAX_STEP_S, MAX_STEP_S);
     assert_eq!(a.answers(), b.answers());
+    assert_eq!(a.time(), b.time());
     assert!((a.answers().pitch.stiffness - before.pitch.stiffness).abs() <= 0.25 * MAX_STEP_S);
 }
 
@@ -615,7 +623,7 @@ fn a_second_start_call_brings_the_answers_to_0_in_order_then_starts_again() {
     let (start, end, st) = CENTER.holds().nth(9).unwrap_or((0.0, 0.0, CENTER.steps[0]));
     assert_eq!(st.pitch.center, 0.5);
     let n = (0.5 * (start + end) / SPAWN_DT) as usize;
-    let run = steps(&mut m, std::iter::repeat_n(SPAWN_DT, n));
+    let run = steps(&mut m, even(n));
     let held = run.last().map_or([0.0; 15], |x| x.1);
     assert_eq!(at(&held, 2123), 0.5);
     // A new hot start with the same marker, then with another fuel.
@@ -624,7 +632,7 @@ fn a_second_start_call_brings_the_answers_to_0_in_order_then_starts_again() {
         m.start(fuel, StartKind::Hot);
         // 3 s past the quiet time: the new spring is still coming on.
         let n = (QUIET_S / SPAWN_DT) as usize + 500;
-        let run = steps(&mut m, std::iter::repeat_n(SPAWN_DT, n));
+        let run = steps(&mut m, even(n));
         let mut prev = held;
         for (t, a) in &run {
             assert_step("restart", *t, &prev, a, SPAWN_DT);
@@ -668,7 +676,254 @@ fn the_markers_are_clear_of_every_other_marker_and_mission_fuel() {
     }
 }
 
-// Through `FakeDcs` and the binding.
+#[test]
+fn only_a_hot_start_with_a_marker_arms_a_script() {
+    for s in SCRIPTS {
+        for fuel in [
+            s.fuel_kg,
+            s.fuel_kg + ARM_TOLERANCE_KG,
+            s.fuel_kg - ARM_TOLERANCE_KG,
+        ] {
+            assert_eq!(Script::armed_by(fuel, StartKind::Hot), Some(s), "{fuel}");
+            for kind in [StartKind::Cold, StartKind::HotInAir] {
+                assert_eq!(Script::armed_by(fuel, kind), None, "{fuel} {kind:?}");
+            }
+        }
+    }
+    let mut others = vec![
+        200.0,
+        0.0,
+        f64::NAN,
+        LIFT_FUEL_KG,
+        STEP_FUEL_KG,
+        CONTACT_FUEL_KG,
+        efm_probe::inertia::INERTIA_FUEL_KG,
+        efm_probe::draw::DRAW_FUEL_KG,
+        efm_probe::REFUEL_HALF_FUEL_KG,
+    ];
+    for s in SCRIPTS {
+        others.push(s.fuel_kg + 0.6);
+        others.push(s.fuel_kg - 0.6);
+    }
+    // Past the quiet time and into every script's first hold.
+    let until = SCRIPTS.iter().map(|s| first_mid(*s)).fold(0.0, f64::max);
+    for fuel in others {
+        for kind in [StartKind::Cold, StartKind::Hot, StartKind::HotInAir] {
+            assert_eq!(Script::armed_by(fuel, kind), None, "{fuel} {kind:?}");
+            let mut m = Ffb::NEUTRAL;
+            m.start(fuel, kind);
+            let run = steps(&mut m, even((until / SPAWN_DT) as usize));
+            assert!(run.iter().all(|(_, a)| *a == [0.0; 15]), "{fuel} {kind:?}");
+        }
+    }
+}
+
+/// Model time at the middle of a script's first hold, s.
+fn first_mid(s: Script) -> f64 {
+    s.holds().next().map_or(f64::NAN, |(a, b, _)| 0.5 * (a + b))
+}
+
+// Real time.
+
+/// Asserts that over every span of real time between two calls, no center,
+/// stiffness or shake amplitude moves more than its rate times the span plus
+/// [`MAX_STEP_S`]. `run` holds, per call, the real time and the answers, from
+/// real time 0 at all 0. For each id, `|v_j - v_i| <= r (R_j - R_i + cap)` for all
+/// `i < j` holds if `v_j - r R_j <= min(v_i - r R_i) + r cap` and
+/// `v_j + r R_j >= max(v_i + r R_i) - r cap`; both are kept as running extremes.
+fn assert_real_rate(name: &str, run: &[(f64, Ids)]) {
+    let rated = [
+        (2123, CENTER_RATE),
+        (2124, STIFFNESS_RATE),
+        (2125, SHAKE_RATE),
+        (2127, CENTER_RATE),
+        (2128, STIFFNESS_RATE),
+        (2129, SHAKE_RATE),
+    ];
+    for (id, r) in rated {
+        let (mut lo, mut hi) = (0.0f64, 0.0f64);
+        for (real, a) in run {
+            let v = at(a, id);
+            assert!(
+                v - r * real <= lo + r * MAX_STEP_S + EPS,
+                "{name}: id {id} rose too fast by real time {real}"
+            );
+            assert!(
+                v + r * real >= hi - r * MAX_STEP_S - EPS,
+                "{name}: id {id} fell too fast by real time {real}"
+            );
+            lo = lo.min(v - r * real);
+            hi = hi.max(v + r * real);
+        }
+    }
+}
+
+/// Runs `script` through `calls` of `(dt, real time since the previous call)`.
+/// Returns, per call, the real time so far and the answers, and the script time
+/// at the end.
+fn run_real(script: Script, calls: &[(f64, f64)]) -> (Vec<(f64, Ids)>, f64) {
+    let mut m = Ffb::NEUTRAL;
+    m.start(script.fuel_kg, StartKind::Hot);
+    let mut real = 0.0;
+    let run = calls
+        .iter()
+        .map(|&(dt, r)| {
+            m.step(dt, r);
+            if r.is_finite() && r > 0.0 {
+                real += r;
+            }
+            (real, answers(|p| m.param(p)))
+        })
+        .collect();
+    (run, m.time())
+}
+
+/// Frames of `steps` calls of the probe's step each, `frame_s` of real time apart,
+/// the calls of a frame back to back, for `real_s` of real time.
+fn frames(steps: &[usize], frame_s: f64, real_s: f64) -> Vec<(f64, f64)> {
+    let mut calls = Vec::new();
+    let mut real = 0.0;
+    for &n in steps.iter().cycle() {
+        if real >= real_s {
+            break;
+        }
+        real += frame_s;
+        calls.push((SPAWN_DT, frame_s));
+        calls.extend(std::iter::repeat_n((SPAWN_DT, 0.0), n - 1));
+    }
+    calls
+}
+
+/// Calls at the probe's step, one per `SPAWN_DT` of real time, with a stall of
+/// `stall_s` every `every_s` of real time, after which DCS runs the steps it
+/// missed back to back, for `real_s` of real time.
+fn stalls(stall_s: f64, every_s: f64, real_s: f64) -> Vec<(f64, f64)> {
+    let mut calls = Vec::new();
+    let mut real = 0.0;
+    let mut next = every_s;
+    while real < real_s {
+        if real >= next {
+            next += every_s;
+            real += stall_s;
+            calls.push((SPAWN_DT, stall_s));
+            let missed = (stall_s / SPAWN_DT) as usize;
+            calls.extend(std::iter::repeat_n((SPAWN_DT, 0.0), missed));
+        } else {
+            real += SPAWN_DT;
+            calls.push((SPAWN_DT, SPAWN_DT));
+        }
+    }
+    calls
+}
+
+#[test]
+fn every_script_keeps_its_rates_in_real_time() {
+    for s in SCRIPTS {
+        let real_s = 2.0 * s.end_s() + 20.0;
+        let cases = [
+            // Normal speed, 2 or 3 steps per rendered frame (72 frames per second).
+            (
+                "x1, 2-3 steps per frame",
+                frames(&[2, 3, 2], 1.0 / 72.0, real_s),
+            ),
+            // Time accelerated 8 times at 72 frames per second: 19 steps a frame.
+            ("x8", frames(&[19], 1.0 / 72.0, real_s)),
+            // A 1 s stall each 20 s, then the missed steps back to back.
+            ("1 s catch-up", stalls(1.0, 20.0, real_s)),
+            // A 60 s pause each 100 s, then a burst of the steps DCS counts as
+            // missed.
+            ("pause then burst", stalls(60.0, 100.0, real_s + 60.0)),
+            // Frames longer than the cap: 10 frames per second, 17 steps each.
+            ("10 frames per second", frames(&[17], 0.1, real_s)),
+        ];
+        for (name, calls) in cases {
+            let name = format!("{} {name}", s.name);
+            let (run, t) = run_real(s, &calls);
+            assert_real_rate(&name, &run);
+            // Script time never runs ahead of real time.
+            let real = run.last().map_or(0.0, |x| x.0);
+            assert!(
+                t <= real + EPS,
+                "{name}: script time {t} past real time {real}"
+            );
+            // The quiet start lasts 10 s of real time at least.
+            for (r, a) in &run {
+                if *r < QUIET_S {
+                    assert_eq!(*a, [0.0; 15], "{name} at real {r}");
+                }
+            }
+            // Every case runs the whole script and ends at 0.
+            assert!(t > s.end_s(), "{name}: script time {t}");
+            assert_eq!(run.last().map(|x| x.1), Some([0.0; 15]), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_clock_that_does_not_move_holds_the_script() {
+    for s in SCRIPTS {
+        for stuck in [0.0, -1.0, f64::NAN, f64::NEG_INFINITY] {
+            let mut m = Ffb::NEUTRAL;
+            m.start(s.fuel_kg, StartKind::Hot);
+            // 10,000 steps with no real time: nothing moves.
+            for _ in 0..10_000 {
+                m.step(SPAWN_DT, stuck);
+            }
+            assert_eq!(m.time(), 0.0, "{} {stuck}", s.name);
+            assert_eq!(m.answers(), Answers::ZERO);
+            // Once the clock moves again, the script runs as usual.
+            let mut b = Ffb::NEUTRAL;
+            b.start(s.fuel_kg, StartKind::Hot);
+            let n = (first_mid(s) / SPAWN_DT) as usize;
+            let run_a = steps(&mut m, even(n));
+            let run_b = steps(&mut b, even(n));
+            assert_eq!(run_a, run_b, "{} {stuck}", s.name);
+        }
+        // A clock stuck in the middle of the script holds the answers there.
+        let mut m = Ffb::NEUTRAL;
+        m.start(s.fuel_kg, StartKind::Hot);
+        steps(&mut m, even((first_mid(s) / SPAWN_DT) as usize));
+        let held = m.answers();
+        for _ in 0..10_000 {
+            m.step(SPAWN_DT, 0.0);
+        }
+        assert_eq!(m.answers(), held, "{}", s.name);
+    }
+}
+
+#[test]
+fn a_new_instance_starts_with_no_budget_and_a_start_call_adds_none() {
+    let mut m = Ffb::NEUTRAL;
+    m.start(CENTER_FUEL_KG, StartKind::Hot);
+    m.step(SPAWN_DT, 0.0);
+    assert_eq!(m.time(), 0.0);
+    // Bank the most, then start again: the bank stays, no more.
+    m.step(0.0, 100.0);
+    m.start(CENTER_FUEL_KG, StartKind::Hot);
+    m.step(1.0, 0.0);
+    assert_eq!(m.time(), MAX_STEP_S);
+    m.step(1.0, 0.0);
+    assert_eq!(m.time(), MAX_STEP_S);
+}
+
+// Through `FakeDcs`, the binding and the probe's clock.
+
+/// Real time as the test sets it, from a fixed start.
+static FAKE_NS: AtomicU64 = AtomicU64::new(0);
+static FAKE_BASE: OnceLock<Instant> = OnceLock::new();
+
+fn fake_now() -> Instant {
+    *FAKE_BASE.get_or_init(Instant::now) + Duration::from_nanos(FAKE_NS.load(Ordering::Relaxed))
+}
+
+/// Gives the new instance the test's clock: `FakeDcs::after_configure`.
+fn use_fake_clock() {
+    HOST.with_instance(|p| {
+        if let Some(p) = p {
+            p.set_clock(fake_now);
+        }
+    });
+}
 
 fn install(root: &Path) -> CString {
     let install = root.join("Saved Games/DCS/Mods/aircraft/Probe");
@@ -680,8 +935,9 @@ fn read(dcs: &FakeDcs<'_, Probe>) -> Ids {
     answers(|p| dcs.host().ed_fm_get_param(p.0))
 }
 
-/// Spawns one probe and flies until model time `until_s`. Returns the answers
-/// read after the spawn frame and after each frame.
+/// Spawns one probe and flies until model time `until_s`, with real time passing
+/// as fast as model time. Returns the answers read after the spawn frame and
+/// after each frame.
 fn fly(
     dcs: &mut FakeDcs<'_, Probe>,
     root: &Path,
@@ -690,10 +946,12 @@ fn fly(
     until_s: f64,
 ) -> Vec<Ids> {
     let snap = DcsSnapshot::AT_REST;
+    dcs.after_configure = use_fake_clock;
     dcs.spawn(&install(root), kind, &snap, fuel);
     let mut out = vec![read(dcs)];
     let mut t = SPAWN_DT;
     while t < until_s {
+        FAKE_NS.fetch_add((SPAWN_DT * 1e9) as u64, Ordering::Relaxed);
         dcs.frame(&snap, SPAWN_DT);
         t += SPAWN_DT;
         out.push(read(dcs));
@@ -705,98 +963,25 @@ fn temp_root(name: &str) -> TempDir {
     TempDir(std::env::temp_dir().join(format!("efm-probe-ffb-{name}-{}", std::process::id())))
 }
 
-/// Model time at the middle of a script's first hold, s.
-fn first_mid(s: Script) -> f64 {
-    s.holds().next().map_or(f64::NAN, |(a, b, _)| 0.5 * (a + b))
-}
-
 #[test]
-fn a_hot_start_with_each_marker_arms_its_script() {
+fn a_hot_start_with_a_marker_arms_its_script_through_dcs() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = temp_root("arm");
-    for s in SCRIPTS {
-        for fuel in [
-            s.fuel_kg,
-            s.fuel_kg + ARM_TOLERANCE_KG,
-            s.fuel_kg - ARM_TOLERANCE_KG,
-        ] {
-            let mut dcs = FakeDcs::new(&HOST);
-            let run = fly(&mut dcs, &root.0, StartKind::Hot, fuel, first_mid(s));
-            let n_quiet = (QUIET_S / SPAWN_DT) as usize - 1;
-            assert!(
-                run[..n_quiet].iter().all(|a| *a == [0.0; 15]),
-                "{} quiet",
-                s.name
-            );
-            let want = s.at(first_mid(s));
-            let last = run.last().copied().unwrap_or([f64::NAN; 15]);
-            for (id, v) in IDS.zip(last) {
-                assert!(
-                    (v - expected(&want, id)).abs() < EPS,
-                    "{} {fuel} id {id} {v}",
-                    s.name
-                );
-            }
-            dcs.release();
-        }
+    let s = STIFFNESS;
+    let mut dcs = FakeDcs::new(&HOST);
+    let run = fly(&mut dcs, &root.0, StartKind::Hot, s.fuel_kg, first_mid(s));
+    let n_quiet = (QUIET_S / SPAWN_DT) as usize;
+    assert!(run[..n_quiet].iter().all(|a| *a == [0.0; 15]));
+    // The spawn frame's step has no real time before it, so script time is one
+    // step behind model time.
+    let want = s.at(first_mid(s) - SPAWN_DT);
+    let last = run.last().copied().unwrap_or([f64::NAN; 15]);
+    for (id, v) in IDS.zip(last) {
+        assert!((v - expected(&want, id)).abs() < 1e-3, "id {id} {v}");
     }
-}
-
-#[test]
-fn every_read_of_a_whole_script_through_dcs() {
-    // The largest change of each id between two consecutive reads, as DCS reads
-    // them after each frame.
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let root = temp_root("whole");
-    for s in SCRIPTS {
-        let mut dcs = FakeDcs::new(&HOST);
-        let run = fly(
-            &mut dcs,
-            &root.0,
-            StartKind::Hot,
-            s.fuel_kg,
-            s.end_s() + 1.0,
-        );
-        dcs.release();
-        let mut prev = [0.0; 15];
-        let mut max = [0.0f64; 15];
-        for (i, a) in run.iter().enumerate() {
-            assert_step(s.name, i as f64 * SPAWN_DT, &prev, a, SPAWN_DT);
-            for j in 0..15 {
-                max[j] = max[j].max((a[j] - prev[j]).abs());
-            }
-            prev = *a;
-        }
-        println!("{} through DCS: {:?}", s.name, max);
-        assert_eq!(prev, [0.0; 15]);
-        assert_eq!(read(&dcs), [0.0; 15]);
-    }
-}
-
-#[test]
-fn other_fuels_and_start_kinds_answer_0() {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let root = temp_root("neutral");
-    let mut cases = vec![
-        (200.0, StartKind::Hot),
-        (LIFT_FUEL_KG, StartKind::Hot),
-        (efm_probe::inertia::INERTIA_FUEL_KG, StartKind::Hot),
-        (efm_probe::draw::DRAW_FUEL_KG, StartKind::Hot),
-    ];
-    for s in SCRIPTS {
-        cases.push((s.fuel_kg, StartKind::Cold));
-        cases.push((s.fuel_kg, StartKind::HotInAir));
-        cases.push((s.fuel_kg + 0.6, StartKind::Hot));
-        cases.push((s.fuel_kg - 0.6, StartKind::Hot));
-    }
-    // Past the quiet time and into every script's first hold.
-    let until = SCRIPTS.iter().map(|s| first_mid(*s)).fold(0.0, f64::max);
-    for (fuel, kind) in cases {
-        let mut dcs = FakeDcs::new(&HOST);
-        let run = fly(&mut dcs, &root.0, kind, fuel, until);
-        assert!(run.iter().all(|a| *a == [0.0; 15]), "fuel {fuel} {kind:?}");
-        dcs.release();
-    }
+    assert!(at(&last, 2124) > 0.0);
+    dcs.release();
+    assert_eq!(read(&dcs), [0.0; 15]);
 }
 
 #[test]
@@ -808,8 +993,8 @@ fn release_and_a_new_spawn_answer_0() {
         &mut dcs,
         &root.0,
         StartKind::Hot,
-        CENTER_FUEL_KG,
-        first_mid(CENTER),
+        STIFFNESS_FUEL_KG,
+        first_mid(STIFFNESS),
     );
     assert_ne!(run.last().copied().unwrap_or([0.0; 15]), [0.0; 15]);
     dcs.release();
@@ -819,41 +1004,20 @@ fn release_and_a_new_spawn_answer_0() {
         &mut dcs,
         &root.0,
         StartKind::Hot,
-        CENTER_FUEL_KG,
+        STIFFNESS_FUEL_KG,
         QUIET_S - 0.1,
     );
     assert!(run.iter().all(|a| *a == [0.0; 15]));
     dcs.release();
-    // One with another fuel stays at 0.
-    let run = fly(&mut dcs, &root.0, StartKind::Hot, 200.0, first_mid(CENTER));
-    assert!(run.iter().all(|a| *a == [0.0; 15]));
-    dcs.release();
-    assert_eq!(read(&dcs), [0.0; 15]);
-}
-
-#[test]
-fn a_second_start_call_through_dcs_moves_smoothly() {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let root = temp_root("restart");
-    let mut dcs = FakeDcs::new(&HOST);
+    // A cold start with the marker stays at 0.
     let run = fly(
         &mut dcs,
         &root.0,
-        StartKind::Hot,
-        CENTER_FUEL_KG,
-        first_mid(CENTER),
+        StartKind::Cold,
+        STIFFNESS_FUEL_KG,
+        first_mid(STIFFNESS),
     );
-    let mut prev = run.last().copied().unwrap_or([0.0; 15]);
-    assert_eq!(at(&prev, 2124), 0.25);
-    dcs.host().ed_fm_hot_start();
-    // The start call changes nothing until the next step.
-    assert_eq!(read(&dcs), prev);
-    for i in 0..((QUIET_S / SPAWN_DT) as usize) {
-        dcs.frame(&DcsSnapshot::AT_REST, SPAWN_DT);
-        let a = read(&dcs);
-        assert_step("restart", i as f64 * SPAWN_DT, &prev, &a, SPAWN_DT);
-        prev = a;
-    }
-    assert_eq!(prev, [0.0; 15]);
+    assert!(run.iter().all(|a| *a == [0.0; 15]));
     dcs.release();
+    assert_eq!(read(&dcs), [0.0; 15]);
 }

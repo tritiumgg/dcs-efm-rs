@@ -310,14 +310,19 @@ fn written(e: Export, frame: u64, count: bool) -> bool {
 
 /// The probe's flight model: neutral answers (zero loads, no mass change, every
 /// parameter 0, no balance) unless the [`lift`], [`inertia`] or [`ffb`] mode is
-/// armed; then only the loads, or only the stick-force parameters, change. It reports its internal fuel: the mission's fuel plus every amount
-/// refueled, or plus half of each amount when the start call finds
-/// [`REFUEL_HALF_FUEL_KG`]. The [`draw`] marker mode writes the draw arguments.
-/// Each instance keeps its own lift, inertia, fuel and draw state.
+/// armed; then only the loads, or only the stick-force parameters, change. It
+/// reports its internal fuel: the mission's fuel plus every amount refueled, or
+/// plus half of each amount when the start call finds [`REFUEL_HALF_FUEL_KG`].
+/// The [`draw`] marker mode writes the draw arguments. Each instance keeps its own
+/// lift, inertia, force-feedback, fuel and draw state, and its own clock reading.
 pub struct Probe {
     lift: Lift,
     inertia: Inertia,
     ffb: Ffb,
+    /// The clock [`ffb`] reads: [`Instant::now`] unless a test sets another.
+    clock: fn() -> Instant,
+    /// The clock at the previous `ed_fm_simulate`, if any.
+    last_simulate: Option<Instant>,
     fuel: f64,
     /// Whether the start call armed the half-report fuel mode.
     half: bool,
@@ -326,6 +331,13 @@ pub struct Probe {
 }
 
 impl Probe {
+    /// Sets the clock the [`ffb`] mode reads in `ed_fm_simulate`, so a test can
+    /// run real time at any pace. A clock that goes back counts as no time.
+    pub fn set_clock(&mut self, clock: fn() -> Instant) {
+        self.clock = clock;
+        self.last_simulate = None;
+    }
+
     /// One draw-argument call: logs the changed entries and, in the marker mode,
     /// writes the marker.
     fn draw_call(&self, cockpit: bool, out: &mut DrawArgs<'_>) {
@@ -371,6 +383,8 @@ impl Efm for Probe {
             lift: Lift::NEUTRAL,
             inertia: Inertia::NEUTRAL,
             ffb: Ffb::NEUTRAL,
+            clock: Instant::now,
+            last_simulate: None,
             fuel: f64::NAN,
             half: false,
             draw: RefCell::new(Draw::new()),
@@ -419,9 +433,15 @@ impl Efm for Probe {
     }
 
     /// The lift mode arms only on a ground start and the inertia mode only on an
-    /// air start, so at most one is armed. The [`ffb`] mode steps in every call.
+    /// air start, so at most one is armed. The [`ffb`] mode steps in every call,
+    /// with the real time since the previous call (0 at the first).
     fn simulate(&mut self, dt: f64) -> Loads {
-        self.ffb.step(dt);
+        let now = (self.clock)();
+        let real = self
+            .last_simulate
+            .map_or(0.0, |l| now.saturating_duration_since(l).as_secs_f64());
+        self.last_simulate = Some(now);
+        self.ffb.step(dt, real);
         if self.inertia.armed() {
             self.inertia.step(dt)
         } else {
