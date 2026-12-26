@@ -574,3 +574,46 @@ test(AIR_INERTIA .. " has no trigger", function()
 	local m = load_global(mission_src(AIR_INERTIA) .. "/mission", "mission")
 	assert(next(m.trigrules) == nil and next(m.trig.funcStartup) == nil and next(m.trig.func) == nil, AIR_INERTIA .. " has a trigger")
 end)
+
+-- The force-feedback missions: probe-hot-fixed with the marker fuel of one script.
+local FFB = {
+	{ name = "probe-hot-ffb-center", const = "CENTER_FUEL_KG", kg = 160, unit = "Probe Hot FFB Center" },
+	{ name = "probe-hot-ffb-stiffness", const = "STIFFNESS_FUEL_KG", kg = 170, unit = "Probe Hot FFB Stiffness" },
+	{ name = "probe-hot-ffb-shake", const = "SHAKE_FUEL_KG", kg = 180, unit = "Probe Hot FFB Shake" },
+}
+
+-- The value of a marker fuel constant in the probe's ffb.rs, read from the source,
+-- so a mission's fuel cannot drift from the constant that arms its script.
+local function ffb_fuel_kg(const)
+	local f = assert(io.open(MOD_DIR .. "/../src/ffb.rs", "rb"))
+	local src = f:read("*a")
+	f:close()
+	local v = src:match("pub const " .. const .. ": f64 = ([%d%.]+);")
+	return assert(tonumber(v), "ffb.rs defines no " .. const)
+end
+
+for _, c in ipairs(FFB) do
+	test(c.name .. " flies efm-probe-fixed with " .. c.const .. " of fuel", function()
+		local u = only_unit(load_global(mission_src(c.name) .. "/mission", "mission"))
+		assert(u.type == "efm-probe-fixed", "type " .. tostring(u.type))
+		local kg = ffb_fuel_kg(c.const)
+		assert(kg == c.kg, c.const .. " " .. kg) -- a test value
+		assert(u.payload.fuel == kg, "fuel " .. tostring(u.payload.fuel))
+		assert(u.name == c.unit, "name " .. tostring(u.name))
+	end)
+
+	test(c.name .. " is probe-hot-fixed's hot start with no trigger", function()
+		local m = load_global(mission_src(c.name) .. "/mission", "mission")
+		local f = load_global(mission_src("probe-hot-fixed") .. "/mission", "mission")
+		local u, fu = only_unit(m), only_unit(f)
+		for _, k in ipairs({"x", "y", "alt", "alt_type", "speed", "heading"}) do
+			assert(u[k] == fu[k], "unit " .. k .. " " .. tostring(u[k]))
+		end
+		local p = m.coalition.blue.country[1].helicopter.group[1].route.points[1]
+		assert(p.type == "TakeOffGroundHot", "point type " .. tostring(p.type))
+		assert(p.action == "From Ground Area Hot", "point action " .. tostring(p.action))
+		assert(m.theatre == f.theatre, "theatre " .. tostring(m.theatre))
+		assert(next(m.trigrules) == nil and next(m.trig.funcStartup) == nil and next(m.trig.func) == nil, c.name .. " has a trigger")
+		assert_miz_dictionary(c.name)
+	end)
+end

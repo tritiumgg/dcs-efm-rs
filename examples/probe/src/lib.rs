@@ -2,7 +2,8 @@
 //! call DCS makes, with its raw arguments in DCS axes, so its log can be replayed.
 //! Neutral unless armed: a mission's marker fuel turns on the [`lift`] mode, which
 //! returns loads that lift a ground-started probe a few meters and land it again.
-//! Its `ed_fm_get_param` answers stay 0 in every mode. Its `ed_fm_get_internal_fuel`
+//! Its `ed_fm_get_param` answers are 0 in every mode but the [`ffb`] mode, which
+//! answers the stick-force ids from a script. Its `ed_fm_get_internal_fuel`
 //! answer is the mission's fuel plus every `ed_fm_refueling_add_fuel` amount, or plus
 //! half of each amount when the start call finds [`REFUEL_HALF_FUEL_KG`] (the
 //! half-report fuel mode).
@@ -23,7 +24,10 @@
 //! frame. In any frame, at most
 //! [`MAX_SAMPLED_PER_FRAME`] sampled calls other than `ed_fm_simulate` are written;
 //! the rest are counted in an `S` line. This bounds the log while the frame number
-//! stands still (pause, briefing screen).
+//! stands still (pause, briefing screen). An `ed_fm_get_param` call of a
+//! force-feedback id ([`FFB_IDS`]) is also written whenever its answer differs
+//! from the last one written for that id since the last `ed_fm_configure`; it does
+//! not count against the cap.
 //!
 //! Draw arguments: a draw-argument call's `D` line ([`draw`]) is written when the
 //! call's `C` line is, under the same rule, before it. A start with the marker
@@ -31,10 +35,15 @@
 //!
 //! An air start with the marker fuel [`inertia::INERTIA_FUEL_KG`] arms the
 //! [`inertia`] mode, which returns one roll moment for a short time.
+//!
+//! A hot start with the marker fuel [`ffb::CENTER_FUEL_KG`],
+//! [`ffb::STIFFNESS_FUEL_KG`] or [`ffb::SHAKE_FUEL_KG`] arms the [`ffb`] mode's
+//! center, stiffness or shake script.
 
 #![deny(unsafe_code)]
 
 pub mod draw;
+pub mod ffb;
 pub mod format;
 pub mod inertia;
 pub mod lift;
@@ -49,11 +58,12 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use dcs_efm::{
-    Arg, CallRecord, DcsConfig, DrawArgs, ED_HEADER_REVISION, EXPORTS, Efm, Export, Loads,
+    Arg, CallRecord, DcsConfig, DrawArgs, ED_HEADER_REVISION, EXPORTS, Efm, Export, FmParam, Loads,
     MassState, StartKind, Surface, WorldState,
 };
 
 use crate::draw::Draw;
+use crate::ffb::Ffb;
 
 use crate::format::{Header, Schemas, Stamp};
 use crate::inertia::Inertia;
@@ -112,6 +122,29 @@ pub const ALWAYS: [Export; 19] = [
     Export::SetPropertyNumeric,
     Export::SetPropertyString,
 ];
+
+/// The force-feedback ids of `ed_fm_get_param`: the stick's 2123-2130 and the
+/// pedals' 2134-2137 [ED header].
+pub const FFB_IDS: [u32; 12] = [
+    2123, 2124, 2125, 2126, 2127, 2128, 2129, 2130, 2134, 2135, 2136, 2137,
+];
+
+/// No answer written yet for an id ([`LAST_FFB`]).
+const NONE_WRITTEN: u64 = u64::MAX;
+
+/// The bits of the last answer written for each id from 2123 to 2137, or
+/// [`NONE_WRITTEN`].
+static LAST_FFB: [AtomicU64; 15] = [const { AtomicU64::new(NONE_WRITTEN) }; 15];
+
+/// The id and answer of an `ed_fm_get_param` call of a force-feedback id.
+fn ffb_answer(rec: &CallRecord<'_>) -> Option<(usize, u64)> {
+    match (rec.export, rec.args, rec.out) {
+        (Export::GetParam, &[(_, Arg::U32(id))], &[(_, Arg::F64(v))]) if FFB_IDS.contains(&id) => {
+            Some(((id - FFB_IDS[0]) as usize, v.to_bits()))
+        }
+        _ => None,
+    }
+}
 
 struct Counters {
     seq: AtomicU64,
@@ -276,14 +309,15 @@ fn written(e: Export, frame: u64, count: bool) -> bool {
 }
 
 /// The probe's flight model: neutral answers (zero loads, no mass change, every
-/// parameter 0, no balance) unless the [`lift`] or [`inertia`] mode is armed; then
-/// only the loads change. It reports its internal fuel: the mission's fuel plus every amount
+/// parameter 0, no balance) unless the [`lift`], [`inertia`] or [`ffb`] mode is
+/// armed; then only the loads, or only the stick-force parameters, change. It reports its internal fuel: the mission's fuel plus every amount
 /// refueled, or plus half of each amount when the start call finds
 /// [`REFUEL_HALF_FUEL_KG`]. The [`draw`] marker mode writes the draw arguments.
 /// Each instance keeps its own lift, inertia, fuel and draw state.
 pub struct Probe {
     lift: Lift,
     inertia: Inertia,
+    ffb: Ffb,
     fuel: f64,
     /// Whether the start call armed the half-report fuel mode.
     half: bool,
@@ -315,6 +349,9 @@ impl Efm for Probe {
             .configure_frame
             .store(COUNTERS.frame.load(Ordering::Relaxed), Ordering::Relaxed);
         COUNTERS.window.store(FULL_FRAMES, Ordering::Relaxed);
+        for last in &LAST_FFB {
+            last.store(NONE_WRITTEN, Ordering::Relaxed);
+        }
         let sink = match SINK.get() {
             Some(s) => Some(*s),
             None => open_sink(cfg.install_path()).map(|s| *SINK.get_or_init(|| s)),
@@ -333,6 +370,7 @@ impl Efm for Probe {
         Probe {
             lift: Lift::NEUTRAL,
             inertia: Inertia::NEUTRAL,
+            ffb: Ffb::NEUTRAL,
             fuel: f64::NAN,
             half: false,
             draw: RefCell::new(Draw::new()),
@@ -360,6 +398,7 @@ impl Efm for Probe {
     fn start(&mut self, kind: StartKind) {
         self.lift.start(kind);
         self.inertia.start(self.fuel, kind);
+        self.ffb.start(self.fuel, kind);
         self.draw.get_mut().start(self.fuel);
         self.half = (self.fuel - REFUEL_HALF_FUEL_KG).abs() <= lift::ARM_TOLERANCE_KG;
         COUNTERS
@@ -380,13 +419,19 @@ impl Efm for Probe {
     }
 
     /// The lift mode arms only on a ground start and the inertia mode only on an
-    /// air start, so at most one is armed.
+    /// air start, so at most one is armed. The [`ffb`] mode steps in every call.
     fn simulate(&mut self, dt: f64) -> Loads {
+        self.ffb.step(dt);
         if self.inertia.armed() {
             self.inertia.step(dt)
         } else {
             self.lift.step(dt)
         }
+    }
+
+    /// The [`ffb`] mode's answer: 0 for every id unless it is armed.
+    fn param(&self, p: FmParam) -> f64 {
+        self.ffb.param(p)
     }
 
     fn draw_args(&self, out: &mut DrawArgs<'_>) {
@@ -411,7 +456,14 @@ impl Efm for Probe {
             c.pre_init.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        let write = written(rec.export, frame, true);
+        // A force-feedback answer that changed is written outside the sample and
+        // the cap.
+        let ffb = ffb_answer(rec);
+        let changed = ffb.is_some_and(|(i, bits)| LAST_FFB[i].load(Ordering::Relaxed) != bits);
+        let write = changed || written(rec.export, frame, true);
+        if let (true, Some((i, bits))) = (write, ffb) {
+            LAST_FFB[i].store(bits, Ordering::Relaxed);
+        }
         if rec.export == Export::Simulate {
             c.frame_sampled.store(0, Ordering::Relaxed);
             let skipped = c.frame_skipped.swap(0, Ordering::Relaxed);
