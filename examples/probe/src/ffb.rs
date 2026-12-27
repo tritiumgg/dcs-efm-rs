@@ -74,7 +74,7 @@ pub const SHAKE_FUEL_KG: f64 = 180.0;
 
 /// Script time from the start call during which the target is all 0, s. Test
 /// value.
-pub const QUIET_S: f64 = 10.0;
+pub const QUIET_S: f64 = 30.0;
 /// Largest spring center either way. Test value.
 pub const MAX_CENTER: f64 = 0.5;
 /// Largest spring stiffness. Test value.
@@ -245,30 +245,45 @@ pub const CENTER_STEPS: [Step; 26] = [
 
 /// How long each stiffness holds, s. Test value.
 pub const STIFFNESS_HOLD_S: f64 = 8.0;
+/// How long each stiffness holds again after [`STIFFNESS_HOLD_S`], at the same
+/// value, so the pilot can judge it while the text asks what to notice, s. Test
+/// value.
+pub const STIFFNESS_JUDGE_S: f64 = 4.0;
 /// How long the stiffness holds at 0 between the axes, s. Test value.
 pub const STIFFNESS_GAP_S: f64 = 2.0;
-const fn pitch_k(k: f64) -> Step {
-    step(axis(0.0, k, 0.0, 0.0), Axis::ZERO, STIFFNESS_HOLD_S)
+const fn pitch_k(k: f64, hold_s: f64) -> Step {
+    step(axis(0.0, k, 0.0, 0.0), Axis::ZERO, hold_s)
 }
-const fn roll_k(k: f64) -> Step {
-    step(Axis::ZERO, axis(0.0, k, 0.0, 0.0), STIFFNESS_HOLD_S)
+const fn roll_k(k: f64, hold_s: f64) -> Step {
+    step(Axis::ZERO, axis(0.0, k, 0.0, 0.0), hold_s)
 }
 
 /// The stiffness script, hand on the stick: center 0 on both axes; the pitch
-/// stiffness steps up, falls to 0, then the roll stiffness does the same. Test
+/// stiffness steps up, each value held for [`STIFFNESS_HOLD_S`] and again for
+/// [`STIFFNESS_JUDGE_S`], falls to 0, then the roll stiffness does the same. Test
 /// values.
-pub const STIFFNESS_STEPS: [Step; 12] = [
-    pitch_k(0.1),
-    pitch_k(0.25),
-    pitch_k(0.5),
-    pitch_k(0.75),
-    pitch_k(1.0),
+pub const STIFFNESS_STEPS: [Step; 22] = [
+    pitch_k(0.1, STIFFNESS_HOLD_S),
+    pitch_k(0.1, STIFFNESS_JUDGE_S),
+    pitch_k(0.25, STIFFNESS_HOLD_S),
+    pitch_k(0.25, STIFFNESS_JUDGE_S),
+    pitch_k(0.5, STIFFNESS_HOLD_S),
+    pitch_k(0.5, STIFFNESS_JUDGE_S),
+    pitch_k(0.75, STIFFNESS_HOLD_S),
+    pitch_k(0.75, STIFFNESS_JUDGE_S),
+    pitch_k(1.0, STIFFNESS_HOLD_S),
+    pitch_k(1.0, STIFFNESS_JUDGE_S),
     step(Axis::ZERO, Axis::ZERO, STIFFNESS_GAP_S),
-    roll_k(0.1),
-    roll_k(0.25),
-    roll_k(0.5),
-    roll_k(0.75),
-    roll_k(1.0),
+    roll_k(0.1, STIFFNESS_HOLD_S),
+    roll_k(0.1, STIFFNESS_JUDGE_S),
+    roll_k(0.25, STIFFNESS_HOLD_S),
+    roll_k(0.25, STIFFNESS_JUDGE_S),
+    roll_k(0.5, STIFFNESS_HOLD_S),
+    roll_k(0.5, STIFFNESS_JUDGE_S),
+    roll_k(0.75, STIFFNESS_HOLD_S),
+    roll_k(0.75, STIFFNESS_JUDGE_S),
+    roll_k(1.0, STIFFNESS_HOLD_S),
+    roll_k(1.0, STIFFNESS_JUDGE_S),
     END,
 ];
 
@@ -277,7 +292,7 @@ pub const SHAKE_STIFFNESS: f64 = 0.25;
 /// How long each shake holds, s. Test value.
 pub const SHAKE_HOLD_S: f64 = 5.0;
 /// How long the shake stays off between shakes, s. Test value.
-pub const SHAKE_GAP_S: f64 = 2.0;
+pub const SHAKE_GAP_S: f64 = 4.0;
 const SPRING: Axis = axis(0.0, SHAKE_STIFFNESS, 0.0, 0.0);
 const fn pitch_shake(a: f64, hz: f64) -> Step {
     step(axis(0.0, SHAKE_STIFFNESS, a, hz), SPRING, SHAKE_HOLD_S)

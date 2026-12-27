@@ -1,0 +1,5 @@
+options = 
+{
+	["playerName"] = "Player",
+	["format"] = 1,
+} -- end of options

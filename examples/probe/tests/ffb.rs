@@ -221,9 +221,11 @@ fn meant(script: Script) -> Vec<Answers> {
             let ks = [0.1, 0.25, 0.5, 0.75, 1.0];
             for k in ks {
                 v.push(pitch(0.0, k, 0.0, 0.0));
+                v.push(pitch(0.0, k, 0.0, 0.0));
             }
             v.push(Answers::ZERO);
             for k in ks {
+                v.push(swap(pitch(0.0, k, 0.0, 0.0)));
                 v.push(swap(pitch(0.0, k, 0.0, 0.0)));
             }
         }
@@ -270,17 +272,23 @@ fn the_tables_hold_the_values_meant_and_end_at_0() {
         assert_eq!(s.steps.last().map(|st| st.hold_s), Some(END_HOLD_S));
     }
     // Hold lengths: 10 s for the first center, 5 s per center and shake, 8 s per
-    // stiffness, 2 s per gap.
+    // stiffness then 4 s more at the same value, 2 s between the stiffness axes,
+    // 4 s per shake gap.
+    assert_eq!(QUIET_S, 30.0);
     assert_eq!(CENTER.steps[0].hold_s, CENTER_FIRST_HOLD_S);
     assert_eq!(CENTER_FIRST_HOLD_S, 10.0);
     assert!(CENTER.steps[1..25].iter().all(|st| st.hold_s == 5.0));
-    for st in &STIFFNESS.steps[..11] {
-        let gap = st.pitch.stiffness == 0.0 && st.roll.stiffness == 0.0;
-        assert_eq!(st.hold_s, if gap { 2.0 } else { 8.0 });
+    for (i, st) in STIFFNESS.steps[..21].iter().enumerate() {
+        let want = match i {
+            10 => 2.0,
+            i if i % 2 == (i < 10) as usize => 4.0,
+            _ => 8.0,
+        };
+        assert_eq!(st.hold_s, want, "stiffness step {i}");
     }
     for st in &SHAKE.steps[..21] {
         let gap = st.pitch.shake == 0.0 && st.roll.shake == 0.0;
-        assert_eq!(st.hold_s, if gap { 2.0 } else { 5.0 });
+        assert_eq!(st.hold_s, if gap { 4.0 } else { 5.0 });
     }
 }
 
@@ -403,8 +411,9 @@ fn the_spring_comes_on_slowly_with_the_center_at_0() {
         .iter()
         .find(|(_, a)| at(a, 2123) != 0.0 || at(a, 2127) != 0.0)
         .map_or(f64::NAN, |x| x.0);
+    // Less one step: the probe's steps meet the ramp's end only to rounding.
     assert!(
-        moved - on >= CENTER_FIRST_HOLD_S - EPS,
+        moved - on >= CENTER_FIRST_HOLD_S - SPAWN_DT,
         "on {on}, moved {moved}"
     );
     // The spring takes 5 s to come on: 0.25 at 0.05 per second.
@@ -494,7 +503,7 @@ fn each_script_starts_and_ends_at_0() {
 #[test]
 fn the_script_lengths() {
     // Printed for the owner's review; asserted so a table change shows here.
-    let want = [("center", 175.2), ("stiffness", 118.0), ("shake", 110.8)];
+    let want = [("center", 195.2), ("stiffness", 178.0), ("shake", 152.8)];
     for (s, (n, w)) in SCRIPTS.iter().zip(want) {
         println!("{}: {} s", s.name, s.end_s());
         assert_eq!(s.name, n);
@@ -591,7 +600,8 @@ fn a_non_finite_or_long_step_does_not_skip_the_script() {
     let mut b = Ffb::NEUTRAL;
     a.start(STIFFNESS_FUEL_KG, StartKind::Hot);
     b.start(STIFFNESS_FUEL_KG, StartKind::Hot);
-    for _ in 0..2000 {
+    // Past the quiet start, into the first stiffness.
+    for _ in 0..((QUIET_S / SPAWN_DT) as usize + 2000) {
         a.step(SPAWN_DT, SPAWN_DT);
         b.step(SPAWN_DT, SPAWN_DT);
     }
@@ -1020,4 +1030,50 @@ fn release_and_a_new_spawn_answer_0() {
     assert!(run.iter().all(|a| *a == [0.0; 15]));
     dcs.release();
     assert_eq!(read(&dcs), [0.0; 15]);
+}
+
+/// The path of the Lua table of each script's step times, which the missions'
+/// Lua tests read to check the times of the missions' texts.
+const TIMES_LUA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/mod-tests/ffb_times.lua");
+
+/// The Lua table of each script's step times, from [`Script::holds`].
+fn times_lua() -> String {
+    let mut out = String::from(
+        "-- Script time of each step of the probe's force-feedback scripts, s: `ramp`\n\
+         -- when the step's ramp starts, `hold` when its hold starts and `ends` when\n\
+         -- it ends. Written from examples/probe/src/ffb.rs by examples/probe/tests/ffb.rs,\n\
+         -- which fails while this file differs; rewrite it with\n\
+         -- EFM_PROBE_WRITE_FFB_TIMES=1 cargo test -p efm-probe --test ffb.\n\
+         -- Every number is a test value.\n\
+         return {\n",
+    );
+    out += &format!("\tquiet_s = {:.3},\n", QUIET_S);
+    for s in SCRIPTS {
+        out += &format!(
+            "\t{} = {{\n\t\tend_s = {:.3},\n\t\tsteps = {{\n",
+            s.name,
+            s.end_s()
+        );
+        let mut ramp = QUIET_S;
+        for (hold, ends, _) in s.holds() {
+            out += &format!("\t\t\t{{ramp = {ramp:.3}, hold = {hold:.3}, ends = {ends:.3}}},\n");
+            ramp = ends;
+        }
+        out += "\t\t},\n\t},\n";
+    }
+    out + "}\n"
+}
+
+#[test]
+fn the_lua_table_of_step_times_matches_the_scripts() {
+    let want = times_lua();
+    if std::env::var_os("EFM_PROBE_WRITE_FFB_TIMES").is_some() {
+        std::fs::write(TIMES_LUA, &want).expect("write the times table");
+    }
+    let got = std::fs::read_to_string(TIMES_LUA).unwrap_or_default();
+    assert!(
+        got == want,
+        "{TIMES_LUA} differs from the scripts; rewrite it with \
+         EFM_PROBE_WRITE_FFB_TIMES=1 cargo test -p efm-probe --test ffb"
+    );
 }

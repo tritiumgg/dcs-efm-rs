@@ -649,7 +649,7 @@ for _, c in ipairs(FFB) do
 		assert(u.name == c.unit, "name " .. tostring(u.name))
 	end)
 
-	test(c.name .. " is probe-hot-fixed's hot start with no trigger", function()
+	test(c.name .. " is probe-hot-fixed's hot start with one start script", function()
 		local m = load_global(mission_src(c.name) .. "/mission", "mission")
 		local f = load_global(mission_src("probe-hot-fixed") .. "/mission", "mission")
 		local u, fu = only_unit(m), only_unit(f)
@@ -660,7 +660,251 @@ for _, c in ipairs(FFB) do
 		assert(p.type == "TakeOffGroundHot", "point type " .. tostring(p.type))
 		assert(p.action == "From Ground Area Hot", "point action " .. tostring(p.action))
 		assert(m.theatre == f.theatre, "theatre " .. tostring(m.theatre))
-		assert(next(m.trigrules) == nil and next(m.trig.funcStartup) == nil and next(m.trig.func) == nil, c.name .. " has a trigger")
+		assert(#m.trigrules == 1 and #start_scripts(m) == 1, c.name .. " has not one start script")
+		assert(next(m.trig.func) == nil, c.name .. " has a trigger that runs each check")
 		assert_miz_dictionary(c.name)
 	end)
+end
+
+-- The device missions: probe-hot-fixed with a neutral fuel and a start script.
+local DEVICE = {
+	{ name = "probe-hot-device-hold", unit = "Probe Hot Device Hold" },
+	{ name = "probe-hot-device-push", unit = "Probe Hot Device Push" },
+}
+
+-- Every `pub const *_FUEL_KG` in the probe's source, and ARM_TOLERANCE_KG.
+local function marker_fuels()
+	local fuels = {}
+	for _, f in ipairs({"lib.rs", "lift.rs", "draw.rs", "ffb.rs", "inertia.rs"}) do
+		local h = assert(io.open(MOD_DIR .. "/../src/" .. f, "rb"))
+		local src = h:read("*a")
+		h:close()
+		for k, v in src:gmatch("pub const ([%u_]+_FUEL_KG): f64 = ([%d%.]+);") do
+			fuels[k] = assert(tonumber(v))
+		end
+	end
+	local h = assert(io.open(MOD_DIR .. "/../src/lift.rs", "rb"))
+	local tol = tonumber(h:read("*a"):match("pub const ARM_TOLERANCE_KG: f64 = ([%d%.]+);"))
+	h:close()
+	return fuels, assert(tol, "lift.rs defines no ARM_TOLERANCE_KG")
+end
+
+for _, c in ipairs(DEVICE) do
+	test(c.name .. " is probe-hot-fixed with a neutral fuel and one start script", function()
+		local m = load_global(mission_src(c.name) .. "/mission", "mission")
+		local f = load_global(mission_src("probe-hot-fixed") .. "/mission", "mission")
+		local u, fu = only_unit(m), only_unit(f)
+		assert(u.name == c.unit, "name " .. tostring(u.name))
+		for _, k in ipairs({"type", "x", "y", "alt", "alt_type", "speed", "heading"}) do
+			assert(u[k] == fu[k], "unit " .. k .. " " .. tostring(u[k]))
+		end
+		-- 200 kg, a test value, as probe-hot-fixed: no marker arms a mode.
+		assert(u.payload.fuel == 200 and u.payload.fuel == fu.payload.fuel, "fuel " .. tostring(u.payload.fuel))
+		local fuels, tol = marker_fuels()
+		assert(fuels.CENTER_FUEL_KG and fuels.LIFT_FUEL_KG and fuels.INERTIA_FUEL_KG, "markers not found")
+		for k, v in pairs(fuels) do
+			assert(math.abs(u.payload.fuel - v) > 2 * tol, "fuel near " .. k)
+		end
+		local p = m.coalition.blue.country[1].helicopter.group[1].route.points[1]
+		assert(p.type == "TakeOffGroundHot", "point type " .. tostring(p.type))
+		assert(m.theatre == f.theatre, "theatre " .. tostring(m.theatre))
+		assert(#m.trigrules == 1 and #start_scripts(m) == 1, c.name .. " has not one start script")
+		assert(next(m.trig.func) == nil, c.name .. " has a trigger that runs each check")
+	end)
+end
+
+-- Missions with on-screen instructions.
+local SHOWN = {
+	{ name = "probe-hot-ffb-center", script = "center" },
+	{ name = "probe-hot-ffb-stiffness", script = "stiffness" },
+	{ name = "probe-hot-ffb-shake", script = "shake" },
+	-- Hands off from 20 s to 100 s: the lead's 60 s pitch hold fits inside.
+	{ name = "probe-hot-device-hold", at = {0, 20, 100} },
+	{ name = "probe-hot-device-push", at = {0, 20, 22, 25, 28, 35, 37, 40, 43, 50, 52, 55, 58, 63} },
+}
+
+-- Each force-feedback script's step times, from the table that
+-- examples/probe/tests/ffb.rs checks against ffb.rs.
+local TIMES = dofile(MOD_DIR .. "/../mod-tests/ffb_times.lua")
+
+local function file_bytes(path)
+	local f = assert(io.open(path, "rb"))
+	local s = f:read("*a")
+	f:close()
+	return s
+end
+
+-- The STEPS table of an instruction script, read from its source.
+local function script_steps(s)
+	local body = assert(s:match("\nlocal STEPS = (%b{})\n"), "no STEPS table")
+	return assert(loadstring("return " .. body))()
+end
+
+-- Runs an instruction script against stubs of DCS's timer and trigger calls, to
+-- its end, and returns each text shown and each sound played, with times after
+-- the script ran.
+local function fly_script(s)
+	local chunk = assert(loadstring(s))
+	local t0, clock, queue, shows, sounds = 12.5, 12.5, {}, {}, {}
+	setfenv(chunk, setmetatable({
+		ipairs = ipairs,
+		timer = {
+			getTime = function() return clock end,
+			scheduleFunction = function(fn, arg, t)
+				assert(t >= clock, "scheduled in the past")
+				queue[#queue + 1] = {fn = fn, arg = arg, t = t}
+			end,
+		},
+		trigger = {
+			action = {
+				outText = function(text, d, clear)
+					shows[#shows + 1] = {t = clock - t0, text = text, d = d, clear = clear}
+				end,
+				outSound = function(f) sounds[#sounds + 1] = {t = clock - t0, file = f} end,
+			},
+		},
+	}, {__index = function(_, k) error("read of undefined global " .. tostring(k), 2) end}))
+	chunk()
+	while #queue > 0 do
+		table.sort(queue, function(a, b) return a.t < b.t end)
+		local e = table.remove(queue, 1)
+		clock = e.t
+		local again = e.fn(e.arg, e.t)
+		assert(again == nil, "a scheduled function repeats")
+	end
+	return shows, sounds
+end
+
+-- The stated length in the first text, s: "about N min M s" or "under N min".
+local function stated(text)
+	local under = text:match("under (%d+) min")
+	if under then
+		return nil, 60 * tonumber(under)
+	end
+	local m, sec = text:match("about (%d+) min (%d+) s")
+	m = m or text:match("about (%d+) min")
+	return 60 * assert(tonumber(m), "no length in " .. text) + (tonumber(sec) or 0)
+end
+
+for _, c in ipairs(SHOWN) do
+	local dir = mission_src(c.name)
+
+	test(c.name .. " stores the beep and its start script can turn it off", function()
+		local wav = file_bytes(dir .. "/l10n/DEFAULT/beep.wav")
+		local u16 = function(i) return wav:byte(i) + 256 * wav:byte(i + 1) end
+		local u32 = function(i) return u16(i) + 65536 * u16(i + 2) end
+		assert(wav:sub(1, 4) == "RIFF" and wav:sub(9, 16) == "WAVEfmt ", "not a WAV file")
+		-- PCM, mono, 22050 samples per second, 16-bit, 0.15 s: test values.
+		assert(u16(21) == 1 and u16(23) == 1 and u32(25) == 22050 and u16(35) == 16, "format")
+		assert(wav:sub(37, 40) == "data" and u32(41) == 2 * 3307 and #wav == 44 + 2 * 3307, "length")
+		local p = assert(io.popen("unzip -p " .. shell_quote(MOD_DIR .. "/Missions/" .. c.name .. ".miz") .. " l10n/DEFAULT/beep.wav"))
+		assert(p:read("*a") == wav, c.name .. ".miz's beep differs from src")
+		p:close()
+		local r = load_global(dir .. "/l10n/DEFAULT/mapResource", "mapResource")
+		assert(r.ResKey_Action_6 == "beep.wav", "mapResource does not name beep.wav")
+		local m = load_global(dir .. "/mission", "mission")
+		assert(m.maxDictId == 6, "maxDictId " .. tostring(m.maxDictId))
+		local s = start_scripts(m)[1]
+		assert(s:find("\nlocal BEEP = true ", 1, true), "no BEEP switch")
+		assert(s:find('\nlocal SOUND = "l10n/DEFAULT/beep.wav"\n', 1, true), "SOUND")
+		-- With the switch off, no sound plays.
+		local shows, sounds = fly_script((s:gsub("\nlocal BEEP = true ", "\nlocal BEEP = false ")))
+		assert(#sounds == 0 and #shows > 0, "the switch does not turn the beep off")
+	end)
+
+	test(c.name .. " shows one text at a time, counts down each second and beeps at each step", function()
+		local s = start_scripts(load_global(dir .. "/mission", "mission"))[1]
+		local steps = script_steps(s)
+		local shows, sounds = fly_script(s)
+		assert(steps[1].at == 0, "first text at " .. steps[1].at)
+		local k = 1
+		for i, st in ipairs(steps) do
+			assert(st.at == math.floor(st.at), "step " .. i .. " not at a whole second")
+			local nxt = steps[i + 1]
+			if i > 1 and nxt then
+				assert(not st.text:find("\n") and #st.text <= 64, "step " .. i .. " text is not one short line")
+			end
+			assert(sounds[i] and sounds[i].t == st.at and sounds[i].file == "l10n/DEFAULT/beep.wav", "no beep at step " .. i)
+			if nxt then
+				assert(nxt.at > st.at, "step " .. i + 1 .. " not after step " .. i)
+				-- A change of hands, on or off the stick, is warned 5 s ahead.
+				if st.warn == "Let go" or st.warn == "Hold the stick" then
+					assert(nxt.at - st.at >= 5, "step " .. i .. " too short for its warning")
+				end
+				for n = nxt.at - st.at, 1, -1 do
+					local e = assert(shows[k], "text missing")
+					local want = st.text .. "\n" .. ((st.warn and n <= 5) and (st.warn .. " in " .. n) or ("Next in " .. n .. " s"))
+					assert(e.t == nxt.at - n, "text at " .. e.t .. ", not " .. nxt.at - n)
+					assert(e.text == want, "at " .. e.t .. ": " .. e.text)
+					k = k + 1
+				end
+			else
+				local e = assert(shows[k], "last text missing")
+				assert(e.t == st.at and e.text == st.text and e.d >= 600, "last text")
+				assert(st.text:find("Wait for the lead to end the mission.", 1, true), "last text does not say to wait for the lead")
+				assert(st.text:find("Tell the lead:\n1. ", 1, true), "last text has no questions")
+				k = k + 1
+			end
+		end
+		assert(#shows == k - 1 and #sounds == #steps, #shows .. " texts, " .. #sounds .. " sounds")
+		-- One text at a time: each replaces the one before it, none comes at the
+		-- same time as another, and each stays until the next.
+		for i, e in ipairs(shows) do
+			assert(e.clear == true, "text " .. i .. " does not clear the view")
+			local nxt = shows[i + 1]
+			if nxt then
+				assert(nxt.t > e.t and e.t + e.d >= nxt.t, "text " .. i .. " at " .. e.t .. " for " .. e.d .. " s")
+			end
+		end
+		local about, under = stated(steps[1].text)
+		local last = steps[#steps].at
+		if under then
+			assert(last < under, "lasts " .. last .. " s")
+		else
+			assert(math.abs(last - about) <= 30, "says " .. about .. " s, lasts " .. last .. " s")
+		end
+	end)
+
+	if c.at then
+		test(c.name .. " shows each text at its time", function()
+			local steps = script_steps(start_scripts(load_global(dir .. "/mission", "mission"))[1])
+			assert(#steps == #c.at, #steps .. " texts")
+			for i, st in ipairs(steps) do
+				assert(st.at == c.at[i] and st.step == nil, "text " .. i .. " at " .. st.at)
+			end
+		end)
+	else
+		test(c.name .. " shows each text within 0.5 s of its step, and a let-go or spring-off text 5 s after", function()
+			local steps = script_steps(start_scripts(load_global(dir .. "/mission", "mission"))[1])
+			local tt = TIMES[c.script]
+			assert(TIMES.quiet_s == 30, "quiet " .. tostring(TIMES.quiet_s)) -- a test value
+			local seen = 0
+			for i, st in ipairs(steps) do
+				if i == 1 then
+					assert(st.step == nil, "the first text names a step")
+				else
+					local row = assert(tt.steps[st.step], "text " .. i .. " names no step")
+					local anchor = assert(row[st.edge], "text " .. i .. " edge " .. tostring(st.edge))
+					if st.after then
+						assert(st.after >= 5 and st.at >= anchor + st.after and st.at < anchor + st.after + 1, "text " .. i .. " at " .. st.at)
+					else
+						assert(math.abs(st.at - anchor) <= 0.5, "text " .. i .. " at " .. st.at .. ", its step at " .. anchor)
+					end
+					assert(st.step == seen or st.step == seen + 1, "text " .. i .. " skips or goes back to step " .. st.step)
+					seen = st.step
+					-- Letting go, or the spring being off, waits for the margin.
+					local t = st.text:lower()
+					if t:find("let go") or t:find("spring is off") then
+						assert(st.after, "text " .. i .. " counts on time alone: " .. st.text)
+					end
+					if st.warn == "Let go" then
+						assert(steps[i + 1].after, "text " .. i .. " warns of a let-go with no margin")
+					end
+				end
+			end
+			assert(seen == #tt.steps, "no text for step " .. seen + 1)
+			local last = steps[#steps]
+			assert(last.at >= tt.end_s + 5 and last.text:find("spring is off", 1, true), "the spring-off text")
+		end)
+	end
 end

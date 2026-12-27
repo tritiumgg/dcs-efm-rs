@@ -47,16 +47,122 @@ mission =
 	}, -- end of ["date"]
 	["trig"] = 
 	{
-		["actions"] = {},
+		["actions"] = {
+			[1] = "a_do_script(\"-- The force-feedback center test's instructions.\\\
+--\\\
+-- Shows one instruction at a time on screen, with a countdown in seconds to the\\\
+-- next one, and beeps at each new instruction. Each text replaces the one before\\\
+-- it (clearview). The last text stays.\\\
+--\\\
+-- `at`: when a text first shows, in whole seconds of mission time after this\\\
+-- script runs at mission start.\\\
+-- `step` and `edge` name the probe's script step the text belongs to and\\\
+-- its point: `ramp` (the step's ramp starts) or `hold` or `ends` (its hold starts\\\
+-- or ends) in examples/probe/src/ffb.rs; the mod's Lua tests check each `at` against it.\\\
+-- Script time runs from the probe's start call and can run behind mission time\\\
+-- after a stall, never ahead. So a text may show before its step, and no text\\\
+-- tells you to let go, or says the spring is off, on time alone: such a text has\\\
+-- `after`, and shows at least that many seconds (5) after the script time it\\\
+-- waits for, so that a lag up to then cannot put it before its step.\\\
+-- `warn`: in the last 5 s before the next text, the countdown line reads\\\
+-- \\\"<warn> in <n>\\\" in place of \\\"Next in <n> s\\\".\\\
+-- Every time is a test value.\\\
+local BEEP = true -- false turns the beep off.\\\
+-- beep.wav, stored in this mission: a 880 Hz sine tone, 0.15 s long, 22050\\\
+-- samples per second, 16-bit mono, at 0.3 of full scale, with a 10 ms linear fade\\\
+-- in and out, written by a short script with Python's wave module.\\\
+local SOUND = \\\"l10n/DEFAULT/beep.wav\\\"\\\
+-- How long a countdown text stays, s: past the next text, which replaces it.\\\
+local SHOW_S = 2\\\
+-- How long the last text stays, s.\\\
+local LAST_S = 3600\\\
+local STEPS = {\\\
+	{at = 0, text = \\\"CENTER TEST: about 3 min 20 s.\\\\nThe spring comes on, then its center moves away and back:\\\\n6 times in pitch, then 6 times in roll.\\\\nRead this, then hold the stick lightly at center.\\\\nAfter that, hands off to the end.\\\", warn = \\\"Hold the stick\\\"},\\\
+	{at = 30, step = 1, edge = \\\"ramp\\\", text = \\\"SPRING ON: it comes on slowly, hold the stick at center\\\", warn = \\\"Let go\\\"},\\\
+	{at = 40, step = 1, edge = \\\"hold\\\", after = 5, text = \\\"LET GO: hands off to the end, watch the stick\\\"},\\\
+	{at = 45, step = 2, edge = \\\"ramp\\\", text = \\\"PITCH 1 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 50, step = 3, edge = \\\"ramp\\\", text = \\\"PITCH 1 ends: which way did it go: forward or back?\\\"},\\\
+	{at = 56, step = 4, edge = \\\"ramp\\\", text = \\\"PITCH 2 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 61, step = 5, edge = \\\"ramp\\\", text = \\\"PITCH 2 ends: the other way this time?\\\"},\\\
+	{at = 67, step = 6, edge = \\\"ramp\\\", text = \\\"PITCH 3 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 73, step = 7, edge = \\\"ramp\\\", text = \\\"PITCH 3 ends: which way, and further than before?\\\"},\\\
+	{at = 79, step = 8, edge = \\\"ramp\\\", text = \\\"PITCH 4 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 85, step = 9, edge = \\\"ramp\\\", text = \\\"PITCH 4 ends: which way, and further than before?\\\"},\\\
+	{at = 91, step = 10, edge = \\\"ramp\\\", text = \\\"PITCH 5 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 98, step = 11, edge = \\\"ramp\\\", text = \\\"PITCH 5 ends: which way, and further than before?\\\"},\\\
+	{at = 105, step = 12, edge = \\\"ramp\\\", text = \\\"PITCH 6 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 112, step = 13, edge = \\\"ramp\\\", text = \\\"PITCH 6 ends: which way, and further than before?\\\"},\\\
+	{at = 119, step = 14, edge = \\\"ramp\\\", text = \\\"ROLL 1 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 124, step = 15, edge = \\\"ramp\\\", text = \\\"ROLL 1 ends: which way did it go: left or right?\\\"},\\\
+	{at = 129, step = 16, edge = \\\"ramp\\\", text = \\\"ROLL 2 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 135, step = 17, edge = \\\"ramp\\\", text = \\\"ROLL 2 ends: the other way this time?\\\"},\\\
+	{at = 140, step = 18, edge = \\\"ramp\\\", text = \\\"ROLL 3 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 146, step = 19, edge = \\\"ramp\\\", text = \\\"ROLL 3 ends: which way, and further than before?\\\"},\\\
+	{at = 152, step = 20, edge = \\\"ramp\\\", text = \\\"ROLL 4 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 158, step = 21, edge = \\\"ramp\\\", text = \\\"ROLL 4 ends: which way, and further than before?\\\"},\\\
+	{at = 164, step = 22, edge = \\\"ramp\\\", text = \\\"ROLL 5 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 171, step = 23, edge = \\\"ramp\\\", text = \\\"ROLL 5 ends: which way, and further than before?\\\"},\\\
+	{at = 178, step = 24, edge = \\\"ramp\\\", text = \\\"ROLL 6 of 6: hands off, watch where the stick goes\\\"},\\\
+	{at = 185, step = 25, edge = \\\"ramp\\\", text = \\\"ROLL 6 ends: which way, and further than before?\\\"},\\\
+	{at = 192, step = 26, edge = \\\"ramp\\\", text = \\\"END: the spring goes off slowly, keep hands off\\\"},\\\
+	{at = 201, step = 26, edge = \\\"ends\\\", after = 5, text = \\\"DONE: the spring is off. Wait for the lead to end the mission.\\\\nTell the lead:\\\\n1. Which way did pitch 1 go: forward or back?\\\\n2. Which way did roll 1 go: left or right?\\\\n3. Did the later moves go further?\\\\n4. Did anything move suddenly?\\\"},\\\
+}\\\
+\\\
+local t0 = timer.getTime()\\\
+-- One event per text shown: step i's text with n seconds to go, at whole\\\
+-- seconds, counting down to the next step; the last step's text once.\\\
+local events = {}\\\
+for i, s in ipairs(STEPS) do\\\
+	local nxt = STEPS[i + 1]\\\
+	if nxt then\\\
+		for n = nxt.at - s.at, 1, -1 do\\\
+			events[#events + 1] = {at = nxt.at - n, step = i, n = n}\\\
+		end\\\
+	else\\\
+		events[#events + 1] = {at = s.at, step = i}\\\
+	end\\\
+end\\\
+\\\
+local function text(e)\\\
+	local s = STEPS[e.step]\\\
+	if not e.n then\\\
+		return s.text\\\
+	elseif s.warn and e.n <= 5 then\\\
+		return s.text .. \\\"\\\\n\\\" .. s.warn .. \\\" in \\\" .. e.n\\\
+	end\\\
+	return s.text .. \\\"\\\\nNext in \\\" .. e.n .. \\\" s\\\"\\\
+end\\\
+\\\
+local function show(k)\\\
+	local e, nxt = events[k], events[k + 1]\\\
+	trigger.action.outText(text(e), nxt and SHOW_S or LAST_S, true)\\\
+	if BEEP and (k == 1 or events[k - 1].step ~= e.step) then\\\
+		trigger.action.outSound(SOUND)\\\
+	end\\\
+	if nxt then\\\
+		timer.scheduleFunction(show, k + 1, t0 + nxt.at)\\\
+	end\\\
+	return nil\\\
+end\\\
+\\\
+timer.scheduleFunction(show, 1, t0 + events[1].at)\\\
+\");",
+		},
 		["events"] = {},
 		["custom"] = {},
 		["func"] = {},
-		["flag"] = {},
-		["conditions"] = {},
+		["flag"] = {
+			[1] = true,
+		},
+		["conditions"] = {
+			[1] = "return(true)",
+		},
 		["customStartup"] = {},
-		["funcStartup"] = {},
+		["funcStartup"] = {
+			[1] = "if mission.trig.conditions[1]() then mission.trig.actions[1]() end",
+		},
 	}, -- end of ["trig"]
-	["maxDictId"] = 5,
+	["maxDictId"] = 6,
 	["result"] = 
 	{
 		["offline"] = 
@@ -360,7 +466,118 @@ mission =
 	}, -- end of ["coalition"]
 	["sortie"] = "DictKey_sortie_5",
 	["version"] = 23,
-	["trigrules"] = {},
+	["trigrules"] =
+	{
+		[1] =
+		{
+			["rules"] = {},
+			["comment"] = "Instructions",
+			["eventlist"] = "",
+			["predicate"] = "triggerStart",
+			["actions"] =
+			{
+				[1] = { ["predicate"] = "a_do_script", ["text"] = "-- The force-feedback center test's instructions.\
+--\
+-- Shows one instruction at a time on screen, with a countdown in seconds to the\
+-- next one, and beeps at each new instruction. Each text replaces the one before\
+-- it (clearview). The last text stays.\
+--\
+-- `at`: when a text first shows, in whole seconds of mission time after this\
+-- script runs at mission start.\
+-- `step` and `edge` name the probe's script step the text belongs to and\
+-- its point: `ramp` (the step's ramp starts) or `hold` or `ends` (its hold starts\
+-- or ends) in examples/probe/src/ffb.rs; the mod's Lua tests check each `at` against it.\
+-- Script time runs from the probe's start call and can run behind mission time\
+-- after a stall, never ahead. So a text may show before its step, and no text\
+-- tells you to let go, or says the spring is off, on time alone: such a text has\
+-- `after`, and shows at least that many seconds (5) after the script time it\
+-- waits for, so that a lag up to then cannot put it before its step.\
+-- `warn`: in the last 5 s before the next text, the countdown line reads\
+-- \"<warn> in <n>\" in place of \"Next in <n> s\".\
+-- Every time is a test value.\
+local BEEP = true -- false turns the beep off.\
+-- beep.wav, stored in this mission: a 880 Hz sine tone, 0.15 s long, 22050\
+-- samples per second, 16-bit mono, at 0.3 of full scale, with a 10 ms linear fade\
+-- in and out, written by a short script with Python's wave module.\
+local SOUND = \"l10n/DEFAULT/beep.wav\"\
+-- How long a countdown text stays, s: past the next text, which replaces it.\
+local SHOW_S = 2\
+-- How long the last text stays, s.\
+local LAST_S = 3600\
+local STEPS = {\
+	{at = 0, text = \"CENTER TEST: about 3 min 20 s.\\nThe spring comes on, then its center moves away and back:\\n6 times in pitch, then 6 times in roll.\\nRead this, then hold the stick lightly at center.\\nAfter that, hands off to the end.\", warn = \"Hold the stick\"},\
+	{at = 30, step = 1, edge = \"ramp\", text = \"SPRING ON: it comes on slowly, hold the stick at center\", warn = \"Let go\"},\
+	{at = 40, step = 1, edge = \"hold\", after = 5, text = \"LET GO: hands off to the end, watch the stick\"},\
+	{at = 45, step = 2, edge = \"ramp\", text = \"PITCH 1 of 6: hands off, watch where the stick goes\"},\
+	{at = 50, step = 3, edge = \"ramp\", text = \"PITCH 1 ends: which way did it go: forward or back?\"},\
+	{at = 56, step = 4, edge = \"ramp\", text = \"PITCH 2 of 6: hands off, watch where the stick goes\"},\
+	{at = 61, step = 5, edge = \"ramp\", text = \"PITCH 2 ends: the other way this time?\"},\
+	{at = 67, step = 6, edge = \"ramp\", text = \"PITCH 3 of 6: hands off, watch where the stick goes\"},\
+	{at = 73, step = 7, edge = \"ramp\", text = \"PITCH 3 ends: which way, and further than before?\"},\
+	{at = 79, step = 8, edge = \"ramp\", text = \"PITCH 4 of 6: hands off, watch where the stick goes\"},\
+	{at = 85, step = 9, edge = \"ramp\", text = \"PITCH 4 ends: which way, and further than before?\"},\
+	{at = 91, step = 10, edge = \"ramp\", text = \"PITCH 5 of 6: hands off, watch where the stick goes\"},\
+	{at = 98, step = 11, edge = \"ramp\", text = \"PITCH 5 ends: which way, and further than before?\"},\
+	{at = 105, step = 12, edge = \"ramp\", text = \"PITCH 6 of 6: hands off, watch where the stick goes\"},\
+	{at = 112, step = 13, edge = \"ramp\", text = \"PITCH 6 ends: which way, and further than before?\"},\
+	{at = 119, step = 14, edge = \"ramp\", text = \"ROLL 1 of 6: hands off, watch where the stick goes\"},\
+	{at = 124, step = 15, edge = \"ramp\", text = \"ROLL 1 ends: which way did it go: left or right?\"},\
+	{at = 129, step = 16, edge = \"ramp\", text = \"ROLL 2 of 6: hands off, watch where the stick goes\"},\
+	{at = 135, step = 17, edge = \"ramp\", text = \"ROLL 2 ends: the other way this time?\"},\
+	{at = 140, step = 18, edge = \"ramp\", text = \"ROLL 3 of 6: hands off, watch where the stick goes\"},\
+	{at = 146, step = 19, edge = \"ramp\", text = \"ROLL 3 ends: which way, and further than before?\"},\
+	{at = 152, step = 20, edge = \"ramp\", text = \"ROLL 4 of 6: hands off, watch where the stick goes\"},\
+	{at = 158, step = 21, edge = \"ramp\", text = \"ROLL 4 ends: which way, and further than before?\"},\
+	{at = 164, step = 22, edge = \"ramp\", text = \"ROLL 5 of 6: hands off, watch where the stick goes\"},\
+	{at = 171, step = 23, edge = \"ramp\", text = \"ROLL 5 ends: which way, and further than before?\"},\
+	{at = 178, step = 24, edge = \"ramp\", text = \"ROLL 6 of 6: hands off, watch where the stick goes\"},\
+	{at = 185, step = 25, edge = \"ramp\", text = \"ROLL 6 ends: which way, and further than before?\"},\
+	{at = 192, step = 26, edge = \"ramp\", text = \"END: the spring goes off slowly, keep hands off\"},\
+	{at = 201, step = 26, edge = \"ends\", after = 5, text = \"DONE: the spring is off. Wait for the lead to end the mission.\\nTell the lead:\\n1. Which way did pitch 1 go: forward or back?\\n2. Which way did roll 1 go: left or right?\\n3. Did the later moves go further?\\n4. Did anything move suddenly?\"},\
+}\
+\
+local t0 = timer.getTime()\
+-- One event per text shown: step i's text with n seconds to go, at whole\
+-- seconds, counting down to the next step; the last step's text once.\
+local events = {}\
+for i, s in ipairs(STEPS) do\
+	local nxt = STEPS[i + 1]\
+	if nxt then\
+		for n = nxt.at - s.at, 1, -1 do\
+			events[#events + 1] = {at = nxt.at - n, step = i, n = n}\
+		end\
+	else\
+		events[#events + 1] = {at = s.at, step = i}\
+	end\
+end\
+\
+local function text(e)\
+	local s = STEPS[e.step]\
+	if not e.n then\
+		return s.text\
+	elseif s.warn and e.n <= 5 then\
+		return s.text .. \"\\n\" .. s.warn .. \" in \" .. e.n\
+	end\
+	return s.text .. \"\\nNext in \" .. e.n .. \" s\"\
+end\
+\
+local function show(k)\
+	local e, nxt = events[k], events[k + 1]\
+	trigger.action.outText(text(e), nxt and SHOW_S or LAST_S, true)\
+	if BEEP and (k == 1 or events[k - 1].step ~= e.step) then\
+		trigger.action.outSound(SOUND)\
+	end\
+	if nxt then\
+		timer.scheduleFunction(show, k + 1, t0 + nxt.at)\
+	end\
+	return nil\
+end\
+\
+timer.scheduleFunction(show, 1, t0 + events[1].at)\
+", },
+			},
+		},
+	},
 	["currentKey"] = 10,
 	["failures"] = {},
 	["forcedOptions"] = {},

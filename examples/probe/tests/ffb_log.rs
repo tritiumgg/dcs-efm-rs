@@ -35,9 +35,9 @@ fn use_fake_clock() {
     });
 }
 
-/// Frames flown after the spawn frame: 24 s, through the stiffness script's
-/// second ramp (20 s to 23 s of model time), past the 18 s window.
-const FRAMES: u64 = 4_000;
+/// Frames flown after the spawn frame: 48 s, through the stiffness script's
+/// second ramp (44 s to 47 s of model time), past the 18 s window.
+const FRAMES: u64 = 8_000;
 
 #[test]
 fn a_changed_answer_is_logged_outside_the_sample() {

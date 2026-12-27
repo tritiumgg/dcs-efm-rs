@@ -1,0 +1,4 @@
+mapResource = 
+{
+	["ResKey_Action_6"] = "beep.wav",
+} -- end of mapResource

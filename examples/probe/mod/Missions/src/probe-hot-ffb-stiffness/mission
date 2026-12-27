@@ -47,16 +47,117 @@ mission =
 	}, -- end of ["date"]
 	["trig"] = 
 	{
-		["actions"] = {},
+		["actions"] = {
+			[1] = "a_do_script(\"-- The force-feedback stiffness test's instructions.\\\
+--\\\
+-- Shows one instruction at a time on screen, with a countdown in seconds to the\\\
+-- next one, and beeps at each new instruction. Each text replaces the one before\\\
+-- it (clearview). The last text stays.\\\
+--\\\
+-- `at`: when a text first shows, in whole seconds of mission time after this\\\
+-- script runs at mission start.\\\
+-- `step` and `edge` name the probe's script step the text belongs to and\\\
+-- its point: `ramp` (the step's ramp starts) or `hold` or `ends` (its hold starts\\\
+-- or ends) in examples/probe/src/ffb.rs; the mod's Lua tests check each `at` against it.\\\
+-- Script time runs from the probe's start call and can run behind mission time\\\
+-- after a stall, never ahead. So a text may show before its step, and no text\\\
+-- tells you to let go, or says the spring is off, on time alone: such a text has\\\
+-- `after`, and shows at least that many seconds (5) after the script time it\\\
+-- waits for, so that a lag up to then cannot put it before its step.\\\
+-- `warn`: in the last 5 s before the next text, the countdown line reads\\\
+-- \\\"<warn> in <n>\\\" in place of \\\"Next in <n> s\\\".\\\
+-- Every time is a test value.\\\
+local BEEP = true -- false turns the beep off.\\\
+-- beep.wav, stored in this mission: a 880 Hz sine tone, 0.15 s long, 22050\\\
+-- samples per second, 16-bit mono, at 0.3 of full scale, with a 10 ms linear fade\\\
+-- in and out, written by a short script with Python's wave module.\\\
+local SOUND = \\\"l10n/DEFAULT/beep.wav\\\"\\\
+-- How long a countdown text stays, s: past the next text, which replaces it.\\\
+local SHOW_S = 2\\\
+-- How long the last text stays, s.\\\
+local LAST_S = 3600\\\
+local STEPS = {\\\
+	{at = 0, text = \\\"STIFFNESS TEST: about 3 min.\\\\nThe spring gets stronger in 5 steps in pitch,\\\\nthen in 5 steps in roll.\\\\nKeep your hand on the stick to the end.\\\\nRead this, then hold the stick at center.\\\", warn = \\\"Hold the stick\\\"},\\\
+	{at = 30, step = 1, edge = \\\"ramp\\\", text = \\\"PITCH 1 of 5: push gently forward and back\\\"},\\\
+	{at = 40, step = 2, edge = \\\"ramp\\\", text = \\\"PITCH 1 of 5: ease to center. How strong, 1 to 10?\\\"},\\\
+	{at = 44, step = 3, edge = \\\"ramp\\\", text = \\\"PITCH 2 of 5: push gently forward and back\\\"},\\\
+	{at = 55, step = 4, edge = \\\"ramp\\\", text = \\\"PITCH 2 of 5: ease to center. Stronger than the last one?\\\"},\\\
+	{at = 59, step = 5, edge = \\\"ramp\\\", text = \\\"PITCH 3 of 5: push gently forward and back\\\"},\\\
+	{at = 68, step = 6, edge = \\\"ramp\\\", text = \\\"PITCH 3 of 5: ease to center. Stronger than the last one?\\\"},\\\
+	{at = 72, step = 7, edge = \\\"ramp\\\", text = \\\"PITCH 4 of 5: push gently forward and back\\\"},\\\
+	{at = 81, step = 8, edge = \\\"ramp\\\", text = \\\"PITCH 4 of 5: ease to center. Stronger than the last one?\\\"},\\\
+	{at = 85, step = 9, edge = \\\"ramp\\\", text = \\\"PITCH 5 of 5: push gently forward and back\\\"},\\\
+	{at = 94, step = 10, edge = \\\"ramp\\\", text = \\\"PITCH 5 of 5: ease to center. Stronger than the last one?\\\"},\\\
+	{at = 98, step = 11, edge = \\\"ramp\\\", text = \\\"PITCH done: the spring goes off, hold the stick at center\\\", warn = \\\"Roll\\\"},\\\
+	{at = 104, step = 12, edge = \\\"ramp\\\", text = \\\"ROLL 1 of 5: push gently left and right\\\"},\\\
+	{at = 114, step = 13, edge = \\\"ramp\\\", text = \\\"ROLL 1 of 5: ease to center. How strong, 1 to 10?\\\"},\\\
+	{at = 118, step = 14, edge = \\\"ramp\\\", text = \\\"ROLL 2 of 5: push gently left and right\\\"},\\\
+	{at = 129, step = 15, edge = \\\"ramp\\\", text = \\\"ROLL 2 of 5: ease to center. Stronger than the last one?\\\"},\\\
+	{at = 133, step = 16, edge = \\\"ramp\\\", text = \\\"ROLL 3 of 5: push gently left and right\\\"},\\\
+	{at = 142, step = 17, edge = \\\"ramp\\\", text = \\\"ROLL 3 of 5: ease to center. Stronger than the last one?\\\"},\\\
+	{at = 146, step = 18, edge = \\\"ramp\\\", text = \\\"ROLL 4 of 5: push gently left and right\\\"},\\\
+	{at = 155, step = 19, edge = \\\"ramp\\\", text = \\\"ROLL 4 of 5: ease to center. Stronger than the last one?\\\"},\\\
+	{at = 159, step = 20, edge = \\\"ramp\\\", text = \\\"ROLL 5 of 5: push gently left and right\\\"},\\\
+	{at = 168, step = 21, edge = \\\"ramp\\\", text = \\\"ROLL 5 of 5: ease to center. Stronger than the last one?\\\"},\\\
+	{at = 172, step = 22, edge = \\\"ramp\\\", text = \\\"END: the spring goes off slowly, hold the stick at center\\\"},\\\
+	{at = 183, step = 22, edge = \\\"ends\\\", after = 5, text = \\\"DONE: the spring is off. Wait for the lead to end the mission.\\\\nTell the lead:\\\\n1. Could you tell each step from the last?\\\\n2. Which pitch step felt about right?\\\\n3. Was roll like pitch?\\\\n4. Did anything move suddenly?\\\"},\\\
+}\\\
+\\\
+local t0 = timer.getTime()\\\
+-- One event per text shown: step i's text with n seconds to go, at whole\\\
+-- seconds, counting down to the next step; the last step's text once.\\\
+local events = {}\\\
+for i, s in ipairs(STEPS) do\\\
+	local nxt = STEPS[i + 1]\\\
+	if nxt then\\\
+		for n = nxt.at - s.at, 1, -1 do\\\
+			events[#events + 1] = {at = nxt.at - n, step = i, n = n}\\\
+		end\\\
+	else\\\
+		events[#events + 1] = {at = s.at, step = i}\\\
+	end\\\
+end\\\
+\\\
+local function text(e)\\\
+	local s = STEPS[e.step]\\\
+	if not e.n then\\\
+		return s.text\\\
+	elseif s.warn and e.n <= 5 then\\\
+		return s.text .. \\\"\\\\n\\\" .. s.warn .. \\\" in \\\" .. e.n\\\
+	end\\\
+	return s.text .. \\\"\\\\nNext in \\\" .. e.n .. \\\" s\\\"\\\
+end\\\
+\\\
+local function show(k)\\\
+	local e, nxt = events[k], events[k + 1]\\\
+	trigger.action.outText(text(e), nxt and SHOW_S or LAST_S, true)\\\
+	if BEEP and (k == 1 or events[k - 1].step ~= e.step) then\\\
+		trigger.action.outSound(SOUND)\\\
+	end\\\
+	if nxt then\\\
+		timer.scheduleFunction(show, k + 1, t0 + nxt.at)\\\
+	end\\\
+	return nil\\\
+end\\\
+\\\
+timer.scheduleFunction(show, 1, t0 + events[1].at)\\\
+\");",
+		},
 		["events"] = {},
 		["custom"] = {},
 		["func"] = {},
-		["flag"] = {},
-		["conditions"] = {},
+		["flag"] = {
+			[1] = true,
+		},
+		["conditions"] = {
+			[1] = "return(true)",
+		},
 		["customStartup"] = {},
-		["funcStartup"] = {},
+		["funcStartup"] = {
+			[1] = "if mission.trig.conditions[1]() then mission.trig.actions[1]() end",
+		},
 	}, -- end of ["trig"]
-	["maxDictId"] = 5,
+	["maxDictId"] = 6,
 	["result"] = 
 	{
 		["offline"] = 
@@ -360,7 +461,113 @@ mission =
 	}, -- end of ["coalition"]
 	["sortie"] = "DictKey_sortie_5",
 	["version"] = 23,
-	["trigrules"] = {},
+	["trigrules"] =
+	{
+		[1] =
+		{
+			["rules"] = {},
+			["comment"] = "Instructions",
+			["eventlist"] = "",
+			["predicate"] = "triggerStart",
+			["actions"] =
+			{
+				[1] = { ["predicate"] = "a_do_script", ["text"] = "-- The force-feedback stiffness test's instructions.\
+--\
+-- Shows one instruction at a time on screen, with a countdown in seconds to the\
+-- next one, and beeps at each new instruction. Each text replaces the one before\
+-- it (clearview). The last text stays.\
+--\
+-- `at`: when a text first shows, in whole seconds of mission time after this\
+-- script runs at mission start.\
+-- `step` and `edge` name the probe's script step the text belongs to and\
+-- its point: `ramp` (the step's ramp starts) or `hold` or `ends` (its hold starts\
+-- or ends) in examples/probe/src/ffb.rs; the mod's Lua tests check each `at` against it.\
+-- Script time runs from the probe's start call and can run behind mission time\
+-- after a stall, never ahead. So a text may show before its step, and no text\
+-- tells you to let go, or says the spring is off, on time alone: such a text has\
+-- `after`, and shows at least that many seconds (5) after the script time it\
+-- waits for, so that a lag up to then cannot put it before its step.\
+-- `warn`: in the last 5 s before the next text, the countdown line reads\
+-- \"<warn> in <n>\" in place of \"Next in <n> s\".\
+-- Every time is a test value.\
+local BEEP = true -- false turns the beep off.\
+-- beep.wav, stored in this mission: a 880 Hz sine tone, 0.15 s long, 22050\
+-- samples per second, 16-bit mono, at 0.3 of full scale, with a 10 ms linear fade\
+-- in and out, written by a short script with Python's wave module.\
+local SOUND = \"l10n/DEFAULT/beep.wav\"\
+-- How long a countdown text stays, s: past the next text, which replaces it.\
+local SHOW_S = 2\
+-- How long the last text stays, s.\
+local LAST_S = 3600\
+local STEPS = {\
+	{at = 0, text = \"STIFFNESS TEST: about 3 min.\\nThe spring gets stronger in 5 steps in pitch,\\nthen in 5 steps in roll.\\nKeep your hand on the stick to the end.\\nRead this, then hold the stick at center.\", warn = \"Hold the stick\"},\
+	{at = 30, step = 1, edge = \"ramp\", text = \"PITCH 1 of 5: push gently forward and back\"},\
+	{at = 40, step = 2, edge = \"ramp\", text = \"PITCH 1 of 5: ease to center. How strong, 1 to 10?\"},\
+	{at = 44, step = 3, edge = \"ramp\", text = \"PITCH 2 of 5: push gently forward and back\"},\
+	{at = 55, step = 4, edge = \"ramp\", text = \"PITCH 2 of 5: ease to center. Stronger than the last one?\"},\
+	{at = 59, step = 5, edge = \"ramp\", text = \"PITCH 3 of 5: push gently forward and back\"},\
+	{at = 68, step = 6, edge = \"ramp\", text = \"PITCH 3 of 5: ease to center. Stronger than the last one?\"},\
+	{at = 72, step = 7, edge = \"ramp\", text = \"PITCH 4 of 5: push gently forward and back\"},\
+	{at = 81, step = 8, edge = \"ramp\", text = \"PITCH 4 of 5: ease to center. Stronger than the last one?\"},\
+	{at = 85, step = 9, edge = \"ramp\", text = \"PITCH 5 of 5: push gently forward and back\"},\
+	{at = 94, step = 10, edge = \"ramp\", text = \"PITCH 5 of 5: ease to center. Stronger than the last one?\"},\
+	{at = 98, step = 11, edge = \"ramp\", text = \"PITCH done: the spring goes off, hold the stick at center\", warn = \"Roll\"},\
+	{at = 104, step = 12, edge = \"ramp\", text = \"ROLL 1 of 5: push gently left and right\"},\
+	{at = 114, step = 13, edge = \"ramp\", text = \"ROLL 1 of 5: ease to center. How strong, 1 to 10?\"},\
+	{at = 118, step = 14, edge = \"ramp\", text = \"ROLL 2 of 5: push gently left and right\"},\
+	{at = 129, step = 15, edge = \"ramp\", text = \"ROLL 2 of 5: ease to center. Stronger than the last one?\"},\
+	{at = 133, step = 16, edge = \"ramp\", text = \"ROLL 3 of 5: push gently left and right\"},\
+	{at = 142, step = 17, edge = \"ramp\", text = \"ROLL 3 of 5: ease to center. Stronger than the last one?\"},\
+	{at = 146, step = 18, edge = \"ramp\", text = \"ROLL 4 of 5: push gently left and right\"},\
+	{at = 155, step = 19, edge = \"ramp\", text = \"ROLL 4 of 5: ease to center. Stronger than the last one?\"},\
+	{at = 159, step = 20, edge = \"ramp\", text = \"ROLL 5 of 5: push gently left and right\"},\
+	{at = 168, step = 21, edge = \"ramp\", text = \"ROLL 5 of 5: ease to center. Stronger than the last one?\"},\
+	{at = 172, step = 22, edge = \"ramp\", text = \"END: the spring goes off slowly, hold the stick at center\"},\
+	{at = 183, step = 22, edge = \"ends\", after = 5, text = \"DONE: the spring is off. Wait for the lead to end the mission.\\nTell the lead:\\n1. Could you tell each step from the last?\\n2. Which pitch step felt about right?\\n3. Was roll like pitch?\\n4. Did anything move suddenly?\"},\
+}\
+\
+local t0 = timer.getTime()\
+-- One event per text shown: step i's text with n seconds to go, at whole\
+-- seconds, counting down to the next step; the last step's text once.\
+local events = {}\
+for i, s in ipairs(STEPS) do\
+	local nxt = STEPS[i + 1]\
+	if nxt then\
+		for n = nxt.at - s.at, 1, -1 do\
+			events[#events + 1] = {at = nxt.at - n, step = i, n = n}\
+		end\
+	else\
+		events[#events + 1] = {at = s.at, step = i}\
+	end\
+end\
+\
+local function text(e)\
+	local s = STEPS[e.step]\
+	if not e.n then\
+		return s.text\
+	elseif s.warn and e.n <= 5 then\
+		return s.text .. \"\\n\" .. s.warn .. \" in \" .. e.n\
+	end\
+	return s.text .. \"\\nNext in \" .. e.n .. \" s\"\
+end\
+\
+local function show(k)\
+	local e, nxt = events[k], events[k + 1]\
+	trigger.action.outText(text(e), nxt and SHOW_S or LAST_S, true)\
+	if BEEP and (k == 1 or events[k - 1].step ~= e.step) then\
+		trigger.action.outSound(SOUND)\
+	end\
+	if nxt then\
+		timer.scheduleFunction(show, k + 1, t0 + nxt.at)\
+	end\
+	return nil\
+end\
+\
+timer.scheduleFunction(show, 1, t0 + events[1].at)\
+", },
+			},
+		},
+	},
 	["currentKey"] = 10,
 	["failures"] = {},
 	["forcedOptions"] = {},
