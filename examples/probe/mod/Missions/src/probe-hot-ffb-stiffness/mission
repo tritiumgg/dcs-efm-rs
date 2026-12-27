@@ -78,26 +78,26 @@ local SHOW_S = 2\\\
 local LAST_S = 3600\\\
 local STEPS = {\\\
 	{at = 0, text = \\\"STIFFNESS TEST: about 3 min.\\\\nThe spring gets stronger in 5 steps in pitch,\\\\nthen in 5 steps in roll.\\\\nKeep your hand on the stick to the end.\\\\nRead this, then hold the stick at center.\\\", warn = \\\"Hold the stick\\\"},\\\
-	{at = 30, step = 1, edge = \\\"ramp\\\", text = \\\"PITCH 1 of 5: push gently forward and back\\\"},\\\
-	{at = 40, step = 2, edge = \\\"ramp\\\", text = \\\"PITCH 1 of 5: ease to center. How strong, 1 to 10?\\\"},\\\
-	{at = 44, step = 3, edge = \\\"ramp\\\", text = \\\"PITCH 2 of 5: push gently forward and back\\\"},\\\
-	{at = 55, step = 4, edge = \\\"ramp\\\", text = \\\"PITCH 2 of 5: ease to center. Stronger than the last one?\\\"},\\\
-	{at = 59, step = 5, edge = \\\"ramp\\\", text = \\\"PITCH 3 of 5: push gently forward and back\\\"},\\\
-	{at = 68, step = 6, edge = \\\"ramp\\\", text = \\\"PITCH 3 of 5: ease to center. Stronger than the last one?\\\"},\\\
-	{at = 72, step = 7, edge = \\\"ramp\\\", text = \\\"PITCH 4 of 5: push gently forward and back\\\"},\\\
-	{at = 81, step = 8, edge = \\\"ramp\\\", text = \\\"PITCH 4 of 5: ease to center. Stronger than the last one?\\\"},\\\
-	{at = 85, step = 9, edge = \\\"ramp\\\", text = \\\"PITCH 5 of 5: push gently forward and back\\\"},\\\
+	{at = 30, step = 1, edge = \\\"ramp\\\", text = \\\"PITCH 1 of 5: push gently forward and back\\\", warn = \\\"Ease to center\\\"},\\\
+	{at = 40, step = 2, edge = \\\"ramp\\\", text = \\\"PITCH 1 of 5: ease to center. How strong, 1 to 10?\\\", warn = \\\"Push\\\"},\\\
+	{at = 44, step = 3, edge = \\\"ramp\\\", text = \\\"PITCH 2 of 5: push gently forward and back\\\", warn = \\\"Ease to center\\\"},\\\
+	{at = 55, step = 4, edge = \\\"ramp\\\", text = \\\"PITCH 2 of 5: ease to center. Stronger than the last one?\\\", warn = \\\"Push\\\"},\\\
+	{at = 59, step = 5, edge = \\\"ramp\\\", text = \\\"PITCH 3 of 5: push gently forward and back\\\", warn = \\\"Ease to center\\\"},\\\
+	{at = 68, step = 6, edge = \\\"ramp\\\", text = \\\"PITCH 3 of 5: ease to center. Stronger than the last one?\\\", warn = \\\"Push\\\"},\\\
+	{at = 72, step = 7, edge = \\\"ramp\\\", text = \\\"PITCH 4 of 5: push gently forward and back\\\", warn = \\\"Ease to center\\\"},\\\
+	{at = 81, step = 8, edge = \\\"ramp\\\", text = \\\"PITCH 4 of 5: ease to center. Stronger than the last one?\\\", warn = \\\"Push\\\"},\\\
+	{at = 85, step = 9, edge = \\\"ramp\\\", text = \\\"PITCH 5 of 5: push gently forward and back\\\", warn = \\\"Ease to center\\\"},\\\
 	{at = 94, step = 10, edge = \\\"ramp\\\", text = \\\"PITCH 5 of 5: ease to center. Stronger than the last one?\\\"},\\\
 	{at = 98, step = 11, edge = \\\"ramp\\\", text = \\\"PITCH done: the spring goes off, hold the stick at center\\\", warn = \\\"Roll\\\"},\\\
-	{at = 104, step = 12, edge = \\\"ramp\\\", text = \\\"ROLL 1 of 5: push gently left and right\\\"},\\\
-	{at = 114, step = 13, edge = \\\"ramp\\\", text = \\\"ROLL 1 of 5: ease to center. How strong, 1 to 10?\\\"},\\\
-	{at = 118, step = 14, edge = \\\"ramp\\\", text = \\\"ROLL 2 of 5: push gently left and right\\\"},\\\
-	{at = 129, step = 15, edge = \\\"ramp\\\", text = \\\"ROLL 2 of 5: ease to center. Stronger than the last one?\\\"},\\\
-	{at = 133, step = 16, edge = \\\"ramp\\\", text = \\\"ROLL 3 of 5: push gently left and right\\\"},\\\
-	{at = 142, step = 17, edge = \\\"ramp\\\", text = \\\"ROLL 3 of 5: ease to center. Stronger than the last one?\\\"},\\\
-	{at = 146, step = 18, edge = \\\"ramp\\\", text = \\\"ROLL 4 of 5: push gently left and right\\\"},\\\
-	{at = 155, step = 19, edge = \\\"ramp\\\", text = \\\"ROLL 4 of 5: ease to center. Stronger than the last one?\\\"},\\\
-	{at = 159, step = 20, edge = \\\"ramp\\\", text = \\\"ROLL 5 of 5: push gently left and right\\\"},\\\
+	{at = 104, step = 12, edge = \\\"ramp\\\", text = \\\"ROLL 1 of 5: push gently left and right\\\", warn = \\\"Ease to center\\\"},\\\
+	{at = 114, step = 13, edge = \\\"ramp\\\", text = \\\"ROLL 1 of 5: ease to center. How strong, 1 to 10?\\\", warn = \\\"Push\\\"},\\\
+	{at = 118, step = 14, edge = \\\"ramp\\\", text = \\\"ROLL 2 of 5: push gently left and right\\\", warn = \\\"Ease to center\\\"},\\\
+	{at = 129, step = 15, edge = \\\"ramp\\\", text = \\\"ROLL 2 of 5: ease to center. Stronger than the last one?\\\", warn = \\\"Push\\\"},\\\
+	{at = 133, step = 16, edge = \\\"ramp\\\", text = \\\"ROLL 3 of 5: push gently left and right\\\", warn = \\\"Ease to center\\\"},\\\
+	{at = 142, step = 17, edge = \\\"ramp\\\", text = \\\"ROLL 3 of 5: ease to center. Stronger than the last one?\\\", warn = \\\"Push\\\"},\\\
+	{at = 146, step = 18, edge = \\\"ramp\\\", text = \\\"ROLL 4 of 5: push gently left and right\\\", warn = \\\"Ease to center\\\"},\\\
+	{at = 155, step = 19, edge = \\\"ramp\\\", text = \\\"ROLL 4 of 5: ease to center. Stronger than the last one?\\\", warn = \\\"Push\\\"},\\\
+	{at = 159, step = 20, edge = \\\"ramp\\\", text = \\\"ROLL 5 of 5: push gently left and right\\\", warn = \\\"Ease to center\\\"},\\\
 	{at = 168, step = 21, edge = \\\"ramp\\\", text = \\\"ROLL 5 of 5: ease to center. Stronger than the last one?\\\"},\\\
 	{at = 172, step = 22, edge = \\\"ramp\\\", text = \\\"END: the spring goes off slowly, hold the stick at center\\\"},\\\
 	{at = 183, step = 22, edge = \\\"ends\\\", after = 5, text = \\\"DONE: the spring is off. Wait for the lead to end the mission.\\\\nTell the lead:\\\\n1. Could you tell each step from the last?\\\\n2. Which pitch step felt about right?\\\\n3. Was roll like pitch?\\\\n4. Did anything move suddenly?\\\"},\\\
@@ -501,26 +501,26 @@ local SHOW_S = 2\
 local LAST_S = 3600\
 local STEPS = {\
 	{at = 0, text = \"STIFFNESS TEST: about 3 min.\\nThe spring gets stronger in 5 steps in pitch,\\nthen in 5 steps in roll.\\nKeep your hand on the stick to the end.\\nRead this, then hold the stick at center.\", warn = \"Hold the stick\"},\
-	{at = 30, step = 1, edge = \"ramp\", text = \"PITCH 1 of 5: push gently forward and back\"},\
-	{at = 40, step = 2, edge = \"ramp\", text = \"PITCH 1 of 5: ease to center. How strong, 1 to 10?\"},\
-	{at = 44, step = 3, edge = \"ramp\", text = \"PITCH 2 of 5: push gently forward and back\"},\
-	{at = 55, step = 4, edge = \"ramp\", text = \"PITCH 2 of 5: ease to center. Stronger than the last one?\"},\
-	{at = 59, step = 5, edge = \"ramp\", text = \"PITCH 3 of 5: push gently forward and back\"},\
-	{at = 68, step = 6, edge = \"ramp\", text = \"PITCH 3 of 5: ease to center. Stronger than the last one?\"},\
-	{at = 72, step = 7, edge = \"ramp\", text = \"PITCH 4 of 5: push gently forward and back\"},\
-	{at = 81, step = 8, edge = \"ramp\", text = \"PITCH 4 of 5: ease to center. Stronger than the last one?\"},\
-	{at = 85, step = 9, edge = \"ramp\", text = \"PITCH 5 of 5: push gently forward and back\"},\
+	{at = 30, step = 1, edge = \"ramp\", text = \"PITCH 1 of 5: push gently forward and back\", warn = \"Ease to center\"},\
+	{at = 40, step = 2, edge = \"ramp\", text = \"PITCH 1 of 5: ease to center. How strong, 1 to 10?\", warn = \"Push\"},\
+	{at = 44, step = 3, edge = \"ramp\", text = \"PITCH 2 of 5: push gently forward and back\", warn = \"Ease to center\"},\
+	{at = 55, step = 4, edge = \"ramp\", text = \"PITCH 2 of 5: ease to center. Stronger than the last one?\", warn = \"Push\"},\
+	{at = 59, step = 5, edge = \"ramp\", text = \"PITCH 3 of 5: push gently forward and back\", warn = \"Ease to center\"},\
+	{at = 68, step = 6, edge = \"ramp\", text = \"PITCH 3 of 5: ease to center. Stronger than the last one?\", warn = \"Push\"},\
+	{at = 72, step = 7, edge = \"ramp\", text = \"PITCH 4 of 5: push gently forward and back\", warn = \"Ease to center\"},\
+	{at = 81, step = 8, edge = \"ramp\", text = \"PITCH 4 of 5: ease to center. Stronger than the last one?\", warn = \"Push\"},\
+	{at = 85, step = 9, edge = \"ramp\", text = \"PITCH 5 of 5: push gently forward and back\", warn = \"Ease to center\"},\
 	{at = 94, step = 10, edge = \"ramp\", text = \"PITCH 5 of 5: ease to center. Stronger than the last one?\"},\
 	{at = 98, step = 11, edge = \"ramp\", text = \"PITCH done: the spring goes off, hold the stick at center\", warn = \"Roll\"},\
-	{at = 104, step = 12, edge = \"ramp\", text = \"ROLL 1 of 5: push gently left and right\"},\
-	{at = 114, step = 13, edge = \"ramp\", text = \"ROLL 1 of 5: ease to center. How strong, 1 to 10?\"},\
-	{at = 118, step = 14, edge = \"ramp\", text = \"ROLL 2 of 5: push gently left and right\"},\
-	{at = 129, step = 15, edge = \"ramp\", text = \"ROLL 2 of 5: ease to center. Stronger than the last one?\"},\
-	{at = 133, step = 16, edge = \"ramp\", text = \"ROLL 3 of 5: push gently left and right\"},\
-	{at = 142, step = 17, edge = \"ramp\", text = \"ROLL 3 of 5: ease to center. Stronger than the last one?\"},\
-	{at = 146, step = 18, edge = \"ramp\", text = \"ROLL 4 of 5: push gently left and right\"},\
-	{at = 155, step = 19, edge = \"ramp\", text = \"ROLL 4 of 5: ease to center. Stronger than the last one?\"},\
-	{at = 159, step = 20, edge = \"ramp\", text = \"ROLL 5 of 5: push gently left and right\"},\
+	{at = 104, step = 12, edge = \"ramp\", text = \"ROLL 1 of 5: push gently left and right\", warn = \"Ease to center\"},\
+	{at = 114, step = 13, edge = \"ramp\", text = \"ROLL 1 of 5: ease to center. How strong, 1 to 10?\", warn = \"Push\"},\
+	{at = 118, step = 14, edge = \"ramp\", text = \"ROLL 2 of 5: push gently left and right\", warn = \"Ease to center\"},\
+	{at = 129, step = 15, edge = \"ramp\", text = \"ROLL 2 of 5: ease to center. Stronger than the last one?\", warn = \"Push\"},\
+	{at = 133, step = 16, edge = \"ramp\", text = \"ROLL 3 of 5: push gently left and right\", warn = \"Ease to center\"},\
+	{at = 142, step = 17, edge = \"ramp\", text = \"ROLL 3 of 5: ease to center. Stronger than the last one?\", warn = \"Push\"},\
+	{at = 146, step = 18, edge = \"ramp\", text = \"ROLL 4 of 5: push gently left and right\", warn = \"Ease to center\"},\
+	{at = 155, step = 19, edge = \"ramp\", text = \"ROLL 4 of 5: ease to center. Stronger than the last one?\", warn = \"Push\"},\
+	{at = 159, step = 20, edge = \"ramp\", text = \"ROLL 5 of 5: push gently left and right\", warn = \"Ease to center\"},\
 	{at = 168, step = 21, edge = \"ramp\", text = \"ROLL 5 of 5: ease to center. Stronger than the last one?\"},\
 	{at = 172, step = 22, edge = \"ramp\", text = \"END: the spring goes off slowly, hold the stick at center\"},\
 	{at = 183, step = 22, edge = \"ends\", after = 5, text = \"DONE: the spring is off. Wait for the lead to end the mission.\\nTell the lead:\\n1. Could you tell each step from the last?\\n2. Which pitch step felt about right?\\n3. Was roll like pitch?\\n4. Did anything move suddenly?\"},\

@@ -713,14 +713,51 @@ for _, c in ipairs(DEVICE) do
 	end)
 end
 
+-- The warning each step's countdown gives of the next step, step by step, for
+-- every change of what you do; false for none.
+local function warns(...)
+	local w = {}
+	for _, part in ipairs({...}) do
+		for _, x in ipairs(part) do
+			w[#w + 1] = x
+		end
+	end
+	return w
+end
+local function times(n, list)
+	local out = {}
+	for _ = 1, n do
+		for _, x in ipairs(list) do
+			out[#out + 1] = x
+		end
+	end
+	return out
+end
+local STIFFNESS_AXIS = warns(times(4, {"Ease to center", "Push"}), {"Ease to center", false})
+
 -- Missions with on-screen instructions.
 local SHOWN = {
-	{ name = "probe-hot-ffb-center", script = "center" },
-	{ name = "probe-hot-ffb-stiffness", script = "stiffness" },
-	{ name = "probe-hot-ffb-shake", script = "shake" },
+	{
+		name = "probe-hot-ffb-center", script = "center",
+		warn = warns({"Hold the stick", "Let go"}, times(27, {false})),
+	},
+	{
+		name = "probe-hot-ffb-stiffness", script = "stiffness",
+		warn = warns({"Hold the stick"}, STIFFNESS_AXIS, {"Roll"}, STIFFNESS_AXIS, {false, false}),
+	},
+	{
+		name = "probe-hot-ffb-shake", script = "shake",
+		warn = warns({"Hold the stick"}, times(23, {false})),
+	},
 	-- Hands off from 20 s to 100 s: the lead's 60 s pitch hold fits inside.
-	{ name = "probe-hot-device-hold", at = {0, 20, 100} },
-	{ name = "probe-hot-device-push", at = {0, 20, 22, 25, 28, 35, 37, 40, 43, 50, 52, 55, 58, 63} },
+	{
+		name = "probe-hot-device-hold", at = {0, 20, 100},
+		warn = {"Let go", "Hold the stick", false},
+	},
+	{
+		name = "probe-hot-device-push", at = {0, 20, 22, 25, 28, 35, 37, 40, 43, 50, 52, 55, 58, 63},
+		warn = warns({"Push"}, times(2, {"Hold it", "Ease back", "Rest", "Push"}), {"Hold it", "Ease back", "Rest", false, false}),
+	},
 }
 
 -- Each force-feedback script's step times, from the table that
@@ -817,6 +854,10 @@ for _, c in ipairs(SHOWN) do
 		local steps = script_steps(s)
 		local shows, sounds = fly_script(s)
 		assert(steps[1].at == 0, "first text at " .. steps[1].at)
+		assert(#steps == #c.warn, #steps .. " steps, " .. #c.warn .. " warnings listed")
+		for i, st in ipairs(steps) do
+			assert((st.warn or false) == c.warn[i], "step " .. i .. " warns " .. tostring(st.warn) .. ", not " .. tostring(c.warn[i]))
+		end
 		local k = 1
 		for i, st in ipairs(steps) do
 			assert(st.at == math.floor(st.at), "step " .. i .. " not at a whole second")

@@ -856,7 +856,7 @@ fn every_script_keeps_its_rates_in_real_time() {
                 t <= real + EPS,
                 "{name}: script time {t} past real time {real}"
             );
-            // The quiet start lasts 10 s of real time at least.
+            // The quiet start lasts `QUIET_S` of real time at least.
             for (r, a) in &run {
                 if *r < QUIET_S {
                     assert_eq!(*a, [0.0; 15], "{name} at real {r}");

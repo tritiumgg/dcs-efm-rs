@@ -71,7 +71,7 @@ local SHOW_S = 2\\\
 -- How long the last text stays, s.\\\
 local LAST_S = 3600\\\
 local STEPS = {\\\
-	{at = 0, text = \\\"HANDS-OFF HOLD: under 2 min. Force feedback stays on.\\\\nThe lead holds the pitch by command for 60 s\\\\nwhile your hands are off the stick.\\\\nRead this, then let go when told.\\\\nWatch whether the stick moves.\\\", warn = \\\"Let go\\\"},\\\
+	{at = 0, text = \\\"HANDS-OFF HOLD: under 2 min.\\\\nThe lead tells you whether force feedback is on.\\\\nThe lead holds the pitch by command for 60 s\\\\nwhile your hands are off the stick.\\\\nRead this, then let go when told.\\\\nWatch whether the stick moves.\\\", warn = \\\"Let go\\\"},\\\
 	{at = 20, text = \\\"HANDS OFF for 80 s: the lead holds the pitch, watch the stick\\\", warn = \\\"Hold the stick\\\"},\\\
 	{at = 100, text = \\\"DONE: take the stick. Wait for the lead to end the mission.\\\\nTell the lead:\\\\n1. Did the stick move during the hold?\\\\n2. Which way, how far, and when?\\\\n3. Did anything move suddenly?\\\"},\\\
 }\\\
@@ -467,7 +467,7 @@ local SHOW_S = 2\
 -- How long the last text stays, s.\
 local LAST_S = 3600\
 local STEPS = {\
-	{at = 0, text = \"HANDS-OFF HOLD: under 2 min. Force feedback stays on.\\nThe lead holds the pitch by command for 60 s\\nwhile your hands are off the stick.\\nRead this, then let go when told.\\nWatch whether the stick moves.\", warn = \"Let go\"},\
+	{at = 0, text = \"HANDS-OFF HOLD: under 2 min.\\nThe lead tells you whether force feedback is on.\\nThe lead holds the pitch by command for 60 s\\nwhile your hands are off the stick.\\nRead this, then let go when told.\\nWatch whether the stick moves.\", warn = \"Let go\"},\
 	{at = 20, text = \"HANDS OFF for 80 s: the lead holds the pitch, watch the stick\", warn = \"Hold the stick\"},\
 	{at = 100, text = \"DONE: take the stick. Wait for the lead to end the mission.\\nTell the lead:\\n1. Did the stick move during the hold?\\n2. Which way, how far, and when?\\n3. Did anything move suddenly?\"},\
 }\
