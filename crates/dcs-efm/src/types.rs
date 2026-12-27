@@ -277,14 +277,15 @@ pub struct BodyState {
 ///
 /// DCS's rotation still uses a product of inertia: the fourth
 /// `moment_of_inertia` value of the type's Lua, which this call never carries. A
-/// Lua value of 1000 gave the tensor entry -1000 between DCS's forward and up axes
-/// [seen in DCS 2.9.34.31370: one flight, `fixtures/dcs/air-inertia.log`;
-/// `tests/trace_inertia.rs`]. That a Lua value `L` gives the entry `-L` for a
-/// negative `L`, another size or another DCS build is \[unverified\]. If it does,
-/// it follows from the axes that in these body axes (x forward, y right, z down)
-/// the tensor entry between x and z is `+L` and the product of inertia
-/// `Ixz = sum(m x z)` is `-L`, so a model writes `L = -Ixz`. A model with a
-/// positive `Ixz` then needs a negative `L`, which has not flown.
+/// Lua value of 1000 gave the tensor entry -1000 between DCS's forward and up
+/// axes, and a Lua value of -500 gave +500 [seen in DCS 2.9.34.31370: one flight
+/// each, `fixtures/dcs/air-inertia.log` and `air-inertia-neg.log`;
+/// `tests/trace_inertia.rs`]. That a Lua value `L` gives the entry `-L` for other
+/// sizes or another DCS build is \[unverified\]. For these two values, it follows
+/// from the axes that in these body axes (x forward, y right, z down) the tensor
+/// entry between x and z is `+L` and the product of inertia `Ixz = sum(m x z)` is
+/// `-L`, so a model writes `L = -Ixz`. A model with a positive `Ixz` needs a
+/// negative `L`; one, -500, has flown.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MassState {
     /// Mass, kg.

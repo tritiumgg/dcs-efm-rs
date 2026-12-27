@@ -8,10 +8,10 @@
 //! axis gives a yaw acceleration only through a tensor entry between the forward
 //! and up axes, so the yaw rate after the moment shows that entry's sign, or that
 //! DCS uses none. With the fourth `moment_of_inertia` value 1000 in the type's
-//! Lua, DCS's rotation used the entry -1000 [seen in DCS 2.9.34.31370: one
-//! flight, `fixtures/dcs/air-inertia.log`;
-//! `crates/dcs-efm/tests/trace_inertia.rs`]; for other values and builds the
-//! entry is \[unverified\]. The type
+//! Lua, DCS's rotation used the entry -1000, and with -500 the entry +500 [seen
+//! in DCS 2.9.34.31370: one flight each, `fixtures/dcs/air-inertia.log` and
+//! `air-inertia-neg.log`; `crates/dcs-efm/tests/trace_inertia.rs`]; for other
+//! sizes and builds the entry is \[unverified\]. The type
 //! `efm-probe-inertia` sets that fourth value, `efm-probe-inertia-neg` sets -500
 //! (a test value), and every other probe type sets 0.
 //!

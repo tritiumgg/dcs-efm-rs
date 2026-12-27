@@ -364,7 +364,8 @@ fn the_three_tensor_entries_give_yaw_rates_far_apart() {
 
 /// The tensor entries for `efm-probe-inertia-neg`'s Lua: +500 if DCS negates the
 /// fourth value as it did 1000, 0 if it ignores it, and -500 if it keeps its sign.
-/// Which one DCS uses is [unverified]; this predicts each.
+/// This predicts each. DCS used +500 [seen in DCS 2.9.34.31370:
+/// `fixtures/dcs/air-inertia-neg.log`; `crates/dcs-efm/tests/trace_inertia.rs`].
 #[test]
 fn the_tensor_entries_for_the_negative_value_give_yaw_rates_far_apart() {
     let entries = [-LUA_FOURTH_NEG, 0.0, LUA_FOURTH_NEG];
