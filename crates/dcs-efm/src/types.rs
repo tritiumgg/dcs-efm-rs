@@ -352,25 +352,29 @@ pub struct Clouds {
 /// the device pitch value changed sign (0.094 to -0.0045) while roll stayed, and
 /// afterward a full forward stick arrived as +1 [seen in DCS 2.9.33:
 /// `device-axes.log`, `device-forward.log`]. The owner's stick base is mounted
-/// reversed, and its vendor software inverts its X and Y axes to correct for it.
-/// With those vendor inverts on and no invert and no curve set in DCS, full
-/// forward arrived as -1.0 [seen in DCS 2.9.34: `device-push.log`] and a push
-/// right as positive [seen in DCS 2.9.34, a raw session log]. With the vendor
-/// inverts off, the reversed base sent full forward as +1.0 and full right as
-/// -1.0 [seen in DCS 2.9.34: `device-noinvert.log`]. So DCS's invert flips the
-/// sign it sends, with two caveats: the two pushes ran in different DCS builds,
-/// and the curve was set only in the first. A normally mounted base of this kind
-/// with no invert anywhere sends the signs of the inverts-on case, forward
-/// negative and right positive, as the stock aircraft read them \[unverified:
-/// inferred from the reversed mount, not flown; one device\]. A pilot's invert
-/// can reverse a device axis's sign, so the signs below are certain only for
-/// scripted values. The next device value on an axis replaces a held scripted
-/// value, and a device that sends none leaves it [seen in DCS 2.9.33:
-/// `device-axes.log`]. With the stick untouched, a pitch hold stood for 60 s
-/// with DCS's force-feedback option on and 65 s with it off, through small roll
-/// values, until the stick was moved [seen in DCS 2.9.34: `device-hold.log`,
-/// `device-hold-ffb-off.log`]. That DCS sends one when the device's reading
-/// changes is \[unverified\]: DCS also sent values equal to the one before.
+/// reversed, and its vendor software normally inverts its X and Y axes to correct
+/// for it (owner's statement). With no invert and no curve set in DCS and the
+/// vendor Y invert on (owner's statement), full forward arrived as -1.0 [seen in
+/// DCS 2.9.34: `device-push.log`]. So DCS's invert flips the sign it sends, with
+/// two caveats: the two pushes ran in different DCS builds, and the curve was set
+/// only in the first. In a later session, with no invert set in DCS, a push
+/// forward came negative and a push right positive [seen in DCS 2.9.34, a raw
+/// session log]; that the vendor inverts were on there rests on these signs and
+/// on the owner's word that they are normally on. With both vendor inverts off
+/// (owner's statement), the reversed base sent full forward as +1.0 and full
+/// right as -1.0 [seen in DCS 2.9.34: `device-noinvert.log`]. A normally mounted
+/// base of this kind with no invert anywhere sends the signs of the inverts-on
+/// case, forward negative and right positive, as the stock aircraft read them
+/// \[unverified: inferred from the reversed mount, not flown; one device\]. A
+/// pilot's invert can reverse a device axis's sign, so the signs below are
+/// certain only for scripted values. The next device value on an axis replaces a
+/// held scripted value, and a device that sends none leaves it [seen in DCS
+/// 2.9.33: `device-axes.log`]. With the stick untouched, a pitch hold stood for
+/// 60 s with DCS's force-feedback option on and 65 s with it off, through small
+/// roll values, until the stick was moved [seen in DCS 2.9.34:
+/// `device-hold.log`, `device-hold-ffb-off.log`]. That DCS sends a device value
+/// when the reading changes is \[unverified\]: DCS also sent values equal to
+/// the one before.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Command {
     /// Command id.

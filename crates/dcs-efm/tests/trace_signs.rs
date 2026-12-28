@@ -449,8 +449,8 @@ fn device_pitch_changes_sign_across_the_shaping_and_forward_arrives_as_plus_one(
 #[test]
 fn device_forward_arrives_as_minus_one_with_no_dcs_invert() {
     // DCS 2.9.34.31370, no invert and no curve set in DCS. The stick base is
-    // mounted reversed, and its vendor software inverts its X and Y axes to
-    // correct for it (owner's statement). The owner pushed the stick full forward,
+    // mounted reversed, and its vendor software inverted its Y axis to correct
+    // for it (owner's statement). The owner pushed the stick full forward,
     // held it, brought it back by hand and left it.
     let pitch: Vec<(u64, f32)> = commands("device-push.log")
         .into_iter()
@@ -522,7 +522,7 @@ fn reaches(vals: &[(u64, f32)], stop: f32, back: f32) -> Vec<u64> {
 fn a_reversed_base_with_its_vendor_inverts_off_sends_forward_as_plus_one_and_right_as_minus_one() {
     // DCS 2.9.34.31370, no invert and no curve set in DCS. The stick base is
     // mounted reversed on purpose, and its vendor software normally inverts its X
-    // and Y axes to correct for it; here both vendor inverts were off (owner's
+    // and Y axes to correct for it; here he had turned both off (owner's
     // statement). So the owner's forward push is the base's own aft, and his right
     // push its own left: these are not the signs of a normally mounted base. The
     // owner pushed full forward three times, then full right.
@@ -565,8 +565,8 @@ fn a_reversed_base_with_its_vendor_inverts_off_sends_forward_as_plus_one_and_rig
             .all(|p| (-0.21..-0.17).contains(&p.1))
     );
 
-    // With the vendor inverts on, the same base sent forward as -1.0
-    // (`device-push.log`). A normally mounted base with no invert anywhere is
+    // With the vendor Y invert on (owner's statement), the same base sent forward
+    // as -1.0 (`device-push.log`). A normally mounted base with no invert anywhere is
     // inferred, not flown, to send the signs of the inverts-on case: forward
     // negative, right positive, as DCS's stock helicopters read +2001 as aft and
     // +2002 as right.
