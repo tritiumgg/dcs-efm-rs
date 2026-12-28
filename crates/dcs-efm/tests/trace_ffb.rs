@@ -18,9 +18,12 @@
 //! stick's position as DCS reports it under a hand or none, not a force.
 //!
 //! DCS hands the DLL axis values in bursts, one burst per rendered frame, at 60
-//! frames per second here. A burst holds every value the device reported since
-//! the last one, all with nearly the same time. [`spread`] puts each burst's values
-//! back, evenly, over the time since the burst before. With one value per frame,
+//! frames per second here, all of a burst's values with nearly the same time.
+//! That a burst holds every value the device reported since the burst before is
+//! \[unverified\]: the log shows only what DCS delivered. The frequencies
+//! recovered under that reading match the commanded ones within 2 to 5 %.
+//! [`spread`] puts each burst's values back, evenly, over the time since the
+//! burst before. With one value per frame,
 //! a line above 30 Hz folds back below it: 30.3 Hz and 29.7 Hz give the same
 //! samples, so one value per frame cannot place the 32 Hz shake
 //! ([`one_value_per_frame_cannot_place_the_32_hz_shake`]).
@@ -211,33 +214,61 @@ fn groups(file: &str) -> Vec<(u64, Vec<Vec<u32>>)> {
 /// the pedal ids in another order. In each fully logged frame the step's group
 /// comes first, then the frame's group, if any. With DCS's force-feedback option
 /// off, the frame's group is gone (`device-hold-ffb-off.log`); with no input
-/// device at all it stays (`cold.log`, `hot.log`, `air.log`, DCS 2.9.33).
+/// device at all it stays (`cold.log`, `hot.log`, `air.log`, DCS 2.9.33), where
+/// it comes in 69 of the 199 frames after the spawn frame, every 2 or 3 steps.
+///
+/// In the `ffb-*.log` cuts every logged frame holds both groups. The cuts keep
+/// the probe's every-100th frames, and 100 steps of 6 ms are 36 rendered frames
+/// at 60 frames a second (25 steps are 9), so those samples are likely
+/// phase-locked to the rendered frames \[unverified: inferred; in the raw log of
+/// the center flight, whether a frame holds both groups repeats 25 frames later
+/// in 2,973 of 2,974 frames of the first 18 s\].
 #[test]
 fn dcs_reads_the_force_feedback_ids_once_per_step_and_once_per_frame() {
-    for (file, option_on) in [
-        ("ffb-center-pitch.log", true),
-        ("ffb-center-roll.log", true),
-        ("ffb-shake-slow.log", true),
-        ("ffb-shake-fast.log", true),
-        ("device-hold.log", true),
-        ("cold.log", true),
-        ("hot.log", true),
-        ("air.log", true),
-        ("device-hold-ffb-off.log", false),
+    // Fixture; frames with two groups: all, some, every 2 or 3 steps, or none.
+    #[derive(PartialEq)]
+    enum Second {
+        All,
+        Some,
+        Every2Or3,
+        None,
+    }
+    for (file, want) in [
+        ("ffb-center-pitch.log", Second::All),
+        ("ffb-center-roll.log", Second::All),
+        ("ffb-shake-slow.log", Second::All),
+        ("ffb-shake-fast.log", Second::All),
+        ("device-hold.log", Second::Some),
+        ("cold.log", Second::Every2Or3),
+        ("hot.log", Second::Every2Or3),
+        ("air.log", Second::Every2Or3),
+        ("device-hold-ffb-off.log", Second::None),
     ] {
-        let (mut frames, mut twice) = (0, 0);
+        let mut frames = Vec::new();
+        let mut twice = Vec::new();
         for (f, g) in groups(file) {
             assert!(!g.is_empty(), "{file} frame {f}");
             assert_eq!(g[0], STEP_ORDER, "{file} frame {f}");
             if g.len() == 2 {
                 assert_eq!(g[1], FRAME_ORDER, "{file} frame {f}");
-                twice += 1;
+                twice.push(f);
             }
             assert!(g.len() <= 2, "{file} frame {f}: {}", g.len());
-            frames += 1;
+            frames.push(f);
         }
-        assert!(frames >= 30, "{file}: {frames} frames");
-        assert_eq!(twice > 0, option_on, "{file}: {twice} of {frames}");
+        let (n, t) = (frames.len(), twice.len());
+        assert!(n >= 30, "{file}: {n} frames");
+        match want {
+            Second::All => assert_eq!(t, n, "{file}"),
+            Second::Some => assert!(t > 0 && t < n, "{file}: {t} of {n}"),
+            Second::None => assert_eq!(t, 0, "{file}"),
+            Second::Every2Or3 => {
+                assert_eq!((t, n), (69, 199), "{file}");
+                for w in twice.windows(2) {
+                    assert!((2..=3).contains(&(w[1] - w[0])), "{file}: {w:?}");
+                }
+            }
+        }
     }
 }
 

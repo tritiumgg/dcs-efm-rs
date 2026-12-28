@@ -62,8 +62,9 @@
 //! 2.9.34: `fixtures/dcs/ffb-*.log`; `crates/dcs-efm/tests/trace_ffb.rs`]. That
 //! the center spans the stick's travel from -1 to 1, and that the stiffness and
 //! shake amplitude run from 0 to 1, are \[unverified\]. The force in newtons at
-//! any value is unknown. The center ([`MAX_CENTER`]) and the shake amplitude ([`MAX_SHAKE`]) are kept to
-//! half of those ranges on purpose; the stiffness may reach the full 1.
+//! any value is unknown. The center ([`MAX_CENTER`]) and the shake amplitude
+//! ([`MAX_SHAKE`]) are kept to half of those ranges on purpose; the stiffness may
+//! reach the full 1.
 //!
 //! Every number here is a made-up round test value.
 
