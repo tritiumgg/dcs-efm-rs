@@ -22,7 +22,8 @@
 //! back to back after a stall, the script runs slower than model time, never
 //! faster than real time: over any span of real time `T`, a value moves at most
 //! its rate times `T` plus [`MAX_STEP_S`]. At the usual step of 0.006 s, DCS runs
-//! two or three steps per rendered frame \[unverified\]; the budget covers that
+//! two or three steps per rendered frame [seen in DCS 2.9.34 at 60 frames a
+//! second: `fixtures/dcs/ffb-*.log`]; the budget covers that
 //! as long as a frame takes less than [`MAX_STEP_S`] (more than 20 frames per
 //! second).
 //!
@@ -53,10 +54,15 @@
 //!
 //! ED's header names the ids and calls the center the "trimmered position where
 //! force felt by pilot is zero" and the factor the spring stiffness [ED header]. It
-//! gives no units, signs or ranges: that the center runs from -1 to 1 over the
-//! stick's travel with +1 aft or right, that the stiffness and shake amplitude run
-//! from 0 to 1, and that the shake frequency is in Hz are \[unverified\]. The
-//! center ([`MAX_CENTER`]) and the shake amplitude ([`MAX_SHAKE`]) are kept to
+//! gives no units, signs or ranges. On one force-feedback base with its vendor
+//! inverts on, at stiffness 0.25, a positive center moved the stick aft and
+//! right, and a larger center moved it further, up to the ±0.5 flown; the shake
+//! frequency is in Hz, played 2 to 5 % slow (32 Hz as 30.3 Hz); and doubling the
+//! shake amplitude from 0.25 to 0.5 doubled the stick's movement [seen in DCS
+//! 2.9.34: `fixtures/dcs/ffb-*.log`; `crates/dcs-efm/tests/trace_ffb.rs`]. That
+//! the center spans the stick's travel from -1 to 1, and that the stiffness and
+//! shake amplitude run from 0 to 1, are \[unverified\]. The force in newtons at
+//! any value is unknown. The center ([`MAX_CENTER`]) and the shake amplitude ([`MAX_SHAKE`]) are kept to
 //! half of those ranges on purpose; the stiffness may reach the full 1.
 //!
 //! Every number here is a made-up round test value.
@@ -81,7 +87,7 @@ pub const MAX_CENTER: f64 = 0.5;
 pub const MAX_STIFFNESS: f64 = 1.0;
 /// Largest shake amplitude. Test value.
 pub const MAX_SHAKE: f64 = 0.5;
-/// Largest shake frequency, Hz \[unverified\]. Test value.
+/// Largest shake frequency, Hz. Test value.
 pub const MAX_SHAKE_HZ: f64 = 32.0;
 /// Fastest the spring center moves, per second of script time. Test value.
 pub const CENTER_RATE: f64 = 0.25;
@@ -112,7 +118,7 @@ pub struct Axis {
     pub stiffness: f64,
     /// The shake amplitude: 2125 and 2129.
     pub shake: f64,
-    /// The shake frequency, Hz \[unverified\]: 2126 and 2130.
+    /// The shake frequency, Hz: 2126 and 2130.
     pub shake_hz: f64,
 }
 
