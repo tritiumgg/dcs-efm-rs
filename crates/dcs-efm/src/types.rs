@@ -572,7 +572,17 @@ impl core::fmt::Debug for EdFmSimulationEvent {
 
 /// A parameter id for `ed_fm_get_param` (`ed_fm_param_enum`).
 ///
-/// Values for force feedback are in DCS's own units.
+/// Values for force feedback are in DCS's own units; ED's header gives no units,
+/// signs or ranges. On one force-feedback base, in one DCS build, with the base
+/// mounted reversed and its vendor inverts on: a positive stick-force center
+/// moved the stick aft (pitch) and right (roll) as DCS reports the axes, and a
+/// larger center moved it further, up to the ±0.5 flown at stiffness 0.25; the
+/// pitch shake frequency is in Hz, played 2 to 5 % slow (32 Hz as 30.3 Hz) [seen
+/// in DCS 2.9.34: `fixtures/dcs/ffb-*.log`;
+/// `crates/dcs-efm/tests/trace_ffb.rs`]. That the center spans -1 to 1 over the
+/// stick's travel, the units of the stiffness and the shake amplitude, and the
+/// signs on another base are \[unverified\]. The force in newtons at any value
+/// is unknown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FmParam(pub u32);
 
@@ -664,13 +674,27 @@ impl FmParam {
     pub const FUEL_TOTAL_FUEL: Self = Self(2120);
     pub const FUEL_LOW_SIGNAL: Self = Self(2121);
     pub const ANTI_SKID_ENABLE: Self = Self(2122);
+    /// Spring center, pitch: + moved the stick aft on one base (see the type's
+    /// docs).
     pub const STICK_FORCE_CENTRAL_PITCH: Self = Self(2123);
+    /// Spring stiffness, pitch.
     pub const STICK_FORCE_FACTOR_PITCH: Self = Self(2124);
+    /// Shake amplitude, pitch.
     pub const STICK_FORCE_SHAKE_AMPLITUDE_PITCH: Self = Self(2125);
+    /// Shake frequency, pitch, Hz (see the type's docs).
     pub const STICK_FORCE_SHAKE_FREQUENCY_PITCH: Self = Self(2126);
+    /// Spring center, roll: + moved the stick right on one base (see the type's
+    /// docs).
     pub const STICK_FORCE_CENTRAL_ROLL: Self = Self(2127);
+    /// Spring stiffness, roll.
     pub const STICK_FORCE_FACTOR_ROLL: Self = Self(2128);
+    /// Shake amplitude, roll. With the pitch frequency at 0, a roll shake of 0.25
+    /// at 10 or 20 Hz showed no line at its frequency above 0.0031-0.0165 of the
+    /// axis, the smallest the data would show [seen in DCS 2.9.34:
+    /// `fixtures/dcs/ffb-shake-fast.log`]; whether DCS plays roll shake at all is
+    /// \[unverified\].
     pub const STICK_FORCE_SHAKE_AMPLITUDE_ROLL: Self = Self(2129);
+    /// Shake frequency, roll.
     pub const STICK_FORCE_SHAKE_FREQUENCY_ROLL: Self = Self(2130);
     pub const COCKPIT_PRESSURIZATION_OVER_EXTERNAL: Self = Self(2131);
     pub const COCKPIT_ALTIMETER_PRESSURE_SETTING_MM_HG: Self = Self(2132);

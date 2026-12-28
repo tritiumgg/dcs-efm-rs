@@ -287,36 +287,24 @@ fn dcs_reads_the_center_script_s_answers() {
 
 #[test]
 fn dcs_reads_the_shake_script_s_answers() {
-    // Each shake's amplitude, its frequency in Hz, and the other axis's
-    // amplitude and frequency, which stay 0. Test values.
-    for (file, amp, hz, still_amp, still_hz, want) in [
+    // Each pitch shake's amplitude and its frequency in Hz. Test values. The
+    // spring stands at the script's stiffness and center 0 on both axes.
+    for (file, want) in [
         (
             "ffb-shake-slow.log",
-            SHAKE_PITCH,
-            SHAKE_HZ_PITCH,
-            SHAKE_ROLL,
-            SHAKE_HZ_ROLL,
             &[(0.25, 10.0), (0.5, 10.0), (0.25, 4.0), (0.25, 8.0)][..],
         ),
         (
             "ffb-shake-fast.log",
-            SHAKE_PITCH,
-            SHAKE_HZ_PITCH,
-            SHAKE_ROLL,
-            SHAKE_HZ_ROLL,
             &[(0.25, 16.0), (0.25, 24.0), (0.25, 32.0)][..],
         ),
     ] {
         let log = load(file);
-        let got: Vec<(f64, f64)> = shakes(&log, amp, hz)
+        let got: Vec<(f64, f64)> = shakes(&log, SHAKE_PITCH, SHAKE_HZ_PITCH)
             .iter()
             .map(|s| (s.amp, s.hz))
             .collect();
         assert_eq!(got, want, "{file}");
-        if file == "ffb-shake-slow.log" {
-            assert!(answers(&log, still_amp).iter().all(|a| a.1 == 0.0));
-            assert!(answers(&log, still_hz).iter().all(|a| a.1 == 0.0));
-        }
         for id in [STIFFNESS_PITCH, STIFFNESS_ROLL] {
             assert!(
                 answers(&log, id).iter().all(|a| a.1 == STIFFNESS),
@@ -326,6 +314,11 @@ fn dcs_reads_the_shake_script_s_answers() {
         for id in [CENTER_PITCH, CENTER_ROLL] {
             assert!(answers(&log, id).iter().all(|a| a.1 == 0.0), "{file} {id}");
         }
+    }
+    // No roll shake comes in the first cut.
+    let log = load("ffb-shake-slow.log");
+    for id in [SHAKE_ROLL, SHAKE_HZ_ROLL] {
+        assert!(answers(&log, id).iter().all(|a| a.1 == 0.0), "{id}");
     }
     // The roll shakes come with the pitch shake and its frequency at 0.
     let log = load("ffb-shake-fast.log");
@@ -637,7 +630,8 @@ fn line(fit: &Fit, hz: f64) -> (f64, f64, f64) {
 /// from the fixtures (commanded, played, amplitude of the pitch axis): 10 Hz at
 /// 0.25, 9.79 Hz, 0.0100; 10 Hz at 0.5, 9.80 Hz, 0.0203; 4 Hz, 3.94 Hz, 0.0995;
 /// 8 Hz, 7.86 Hz, 0.0172; 16 Hz, 15.60 Hz, 0.0011; 24 Hz, 23.26 Hz, 0.0051;
-/// 32 Hz, 30.30 Hz, 0.0017. Each line stands 8.9 or more times above the floor.
+/// 32 Hz, 30.30 Hz, 0.0017. Each line stands 8.9 or more times above the floor;
+/// the weakest, 16 Hz, stands on a floor of 0.00012.
 /// The amplitudes are the stick's movement under a hand at each frequency; they
 /// do not compare across frequencies.
 #[test]
@@ -700,19 +694,112 @@ fn one_value_per_frame_cannot_place_the_32_hz_shake() {
     assert!(hi > 3.0 * lo, "spread: {hi} {lo}");
 }
 
+/// The smallest line, in axis units, that [`line`] finds at 4 or more times the
+/// floor when it is added to each roll shake's values, at any of 8 phases and at
+/// 0.9, 0.95, 0.98 and 1.0 of the commanded frequency, rounded up (measured, a
+/// search over the amplitude): roll shake frequency, then the limit on the pitch
+/// axis and on the roll axis. The added line keeps the values' own times; a
+/// stick that moved more would also report more values.
+const ROLL_SHAKE_LIMITS: [(f64, f64, f64); 2] = [(10.0, 0.0031, 0.0051), (20.0, 0.013, 0.0165)];
+
 /// With the pitch frequency at 0, a roll shake of 0.25 at 10 or 20 Hz shows no
-/// line at its frequency on either axis: the largest amplitude between 0.9 and
-/// 1.0 of it stays under 4 times the floor (2.6 at the most).
+/// line at its frequency on either axis larger than the limits in
+/// [`ROLL_SHAKE_LIMITS`]: the largest amplitude between 0.9 and 1.0 of it stays
+/// under 4 times the floor (2.6 at the most), and a line at the limit, added,
+/// reaches 4. Measured limits: at 10 Hz 0.0030 of the axis on pitch and 0.0050
+/// on roll; at 20 Hz 0.0128 and 0.0163. The owner's hand moved the roll axis
+/// during these shakes, which raises its floor. The 10 Hz pitch shake at 0.25
+/// moved the stick 0.0100, above both 10 Hz limits; the 16 and 24 Hz pitch
+/// shakes moved it 0.0011 and 0.0051, below the 20 Hz limits, so a roll shake
+/// of that size at 20 Hz could hide here.
 #[test]
-fn no_roll_shake_plays_with_the_pitch_frequency_at_0() {
+fn no_roll_shake_line_above_the_limit_with_the_pitch_frequency_at_0() {
     let log = load("ffb-shake-fast.log");
     let s = shakes(&log, SHAKE_ROLL, SHAKE_HZ_ROLL);
     assert_eq!(s.len(), 2);
-    for axis in [PITCH, ROLL] {
+    for (k, axis) in [PITCH, ROLL].into_iter().enumerate() {
         let pts = spread(&log, axis);
-        for s in &s {
+        for (s, lim) in s.iter().zip(ROLL_SHAKE_LIMITS) {
+            assert_eq!(s.hz, lim.0);
             let (f, _, snr) = line(&Fit::new(&pts, s.from, s.to), s.hz);
             assert!(snr < 4.0, "axis {axis} at {} Hz: {f} Hz, {snr}", s.hz);
+            let size = if k == 0 { lim.1 } else { lim.2 };
+            for share in [0.9, 0.95, 0.98, 1.0] {
+                for q in 0..8 {
+                    let w = std::f64::consts::TAU * share * s.hz;
+                    let ph = std::f64::consts::FRAC_PI_4 * f64::from(q);
+                    let added: Vec<(f64, f64)> = pts
+                        .iter()
+                        .map(|&(t, x)| (t, x + size * (w * t + ph).sin()))
+                        .collect();
+                    let (f, _, snr) = line(&Fit::new(&added, s.from, s.to), s.hz);
+                    assert!(
+                        snr >= 4.0,
+                        "axis {axis}, {} Hz, {share}, phase {q}: {f} Hz, {snr}",
+                        s.hz
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The frames of `from..=to` in which DCS sent `axis` a value: bursts of all
+/// axes' values, and those of `axis`, and the longest time with no value of
+/// `axis`, s.
+fn frames_with_values(log: &Log, axis: i32, from: f64, to: f64) -> (usize, usize, f64) {
+    let bursts = |t: &[f64]| {
+        t.windows(2).filter(|w| w[1] - w[0] > 0.002).count() + usize::from(!t.is_empty())
+    };
+    let all: Vec<f64> = log
+        .axes
+        .iter()
+        .filter(|a| a.0 >= from && a.0 <= to)
+        .map(|a| a.0)
+        .collect();
+    let mut sorted = all.clone();
+    sorted.sort_by(f64::total_cmp);
+    let mine: Vec<f64> = log
+        .axes
+        .iter()
+        .filter(|a| a.1 == axis && a.0 >= from && a.0 <= to)
+        .map(|a| a.0)
+        .collect();
+    let mut edges = vec![from];
+    edges.extend(&mine);
+    edges.push(to);
+    let gap = edges.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+    (bursts(&sorted), bursts(&mine), gap)
+}
+
+/// Under each pitch shake, even the 16 Hz one that moved it 0.0011 of the axis,
+/// DCS sent a pitch value in every frame of the shake (284 to 286 frames, no gap
+/// of 0.034 s or more). Under the roll shakes, neither axis had a value in most
+/// frames: pitch in 105 and 32 frames, roll in 136 and 72, each with a gap of
+/// 0.93 s or more. If DCS sends a value only when the device's reading changes,
+/// as these counts suggest but nothing here proves \[unverified\]: DCS also sent
+/// values equal to the one before (`types.rs`), then neither axis moved by one
+/// step of its reading for those gaps, and no roll shake moved the stick.
+#[test]
+fn a_shaken_axis_reports_every_frame_and_neither_axis_does_in_the_roll_shakes() {
+    for file in ["ffb-shake-slow.log", "ffb-shake-fast.log"] {
+        let log = load(file);
+        for s in shakes(&log, SHAKE_PITCH, SHAKE_HZ_PITCH) {
+            let (frames, pitch, gap) = frames_with_values(&log, PITCH, s.from, s.to);
+            assert!(
+                frames >= 280 && pitch == frames,
+                "{file} {} Hz: {pitch} of {frames}",
+                s.hz
+            );
+            assert!(gap < 0.034, "{file} {} Hz: {gap}", s.hz);
+        }
+    }
+    let log = load("ffb-shake-fast.log");
+    for s in shakes(&log, SHAKE_ROLL, SHAKE_HZ_ROLL) {
+        for axis in [PITCH, ROLL] {
+            let (_, n, gap) = frames_with_values(&log, axis, s.from, s.to);
+            assert!(n < 140, "axis {axis} at {} Hz: {n} frames", s.hz);
+            assert!(gap > 0.9, "axis {axis} at {} Hz: {gap}", s.hz);
         }
     }
 }
