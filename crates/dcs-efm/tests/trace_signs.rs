@@ -448,9 +448,10 @@ fn device_pitch_changes_sign_across_the_shaping_and_forward_arrives_as_plus_one(
 
 #[test]
 fn device_forward_arrives_as_minus_one_with_no_dcs_invert() {
-    // DCS 2.9.34.31370, no invert and no curve set in DCS; the stick's vendor
-    // software inverts its Y axis (owner's statement). The owner pushed the stick
-    // full forward, held it, brought it back by hand and left it.
+    // DCS 2.9.34.31370, no invert and no curve set in DCS. The stick base is
+    // mounted reversed, and its vendor software inverts its X and Y axes to
+    // correct for it (owner's statement). The owner pushed the stick full forward,
+    // held it, brought it back by hand and left it.
     let pitch: Vec<(u64, f32)> = commands("device-push.log")
         .into_iter()
         .filter(|c| c.1 == Command::PITCH)
@@ -487,4 +488,164 @@ fn device_forward_arrives_as_minus_one_with_no_dcs_invert() {
         .collect();
     assert!(!end.is_empty());
     assert!(end.iter().all(|v| (-0.07..-0.066).contains(v)), "{end:?}");
+}
+
+// ---- (f) A stick base mounted reversed, with its vendor inverts off ----
+
+/// The device commands of `id`: frame and value.
+fn axis(cmds: &[(u64, i32, f32)], id: i32) -> Vec<(u64, f32)> {
+    cmds.iter()
+        .filter(|c| c.1 == id)
+        .map(|c| (c.0, c.2))
+        .collect()
+}
+
+/// The frames where `v` first reaches `stop` after it was last on the near side
+/// of `back` (a crossing with hysteresis, so noise at the stop counts once).
+fn reaches(vals: &[(u64, f32)], stop: f32, back: f32) -> Vec<u64> {
+    let far = |v: f32| if stop > 0.0 { v >= stop } else { v <= stop };
+    let near = |v: f32| if stop > 0.0 { v < back } else { v > back };
+    let mut armed = true;
+    let mut out = Vec::new();
+    for &(f, v) in vals {
+        if armed && far(v) {
+            out.push(f);
+            armed = false;
+        } else if near(v) {
+            armed = true;
+        }
+    }
+    out
+}
+
+#[test]
+fn a_reversed_base_with_its_vendor_inverts_off_sends_forward_as_plus_one_and_right_as_minus_one() {
+    // DCS 2.9.34.31370, no invert and no curve set in DCS. The stick base is
+    // mounted reversed on purpose, and its vendor software normally inverts its X
+    // and Y axes to correct for it; here both vendor inverts were off (owner's
+    // statement). So the owner's forward push is the base's own aft, and his right
+    // push its own left: these are not the signs of a normally mounted base. The
+    // owner pushed full forward three times, then full right.
+    let cmds = commands("device-noinvert.log");
+    let (pitch, roll) = (axis(&cmds, Command::PITCH), axis(&cmds, Command::ROLL));
+    // Every axis command of the spawn is kept (raw log).
+    assert_eq!((pitch.len(), roll.len()), (9_684, 7_998));
+
+    // At rest before the pushes, pitch is near -0.1.
+    assert!(
+        pitch
+            .iter()
+            .filter(|p| p.0 < 85_600)
+            .all(|p| (-0.11..-0.08).contains(&p.1))
+    );
+
+    // Forward: pitch reaches +1.0 exactly, three times; it never goes below -0.21.
+    assert_eq!(reaches(&pitch, 0.95, 0.5), [85_759, 87_457, 89_634]);
+    let first_ones: Vec<u64> = reaches(&pitch, 1.0, 0.5);
+    assert_eq!(first_ones, [85_765, 87_465, 89_643]);
+    let min = pitch.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    assert!((-0.21..-0.20).contains(&min), "{min}");
+    // Roll stays small during the forward pushes.
+    assert!(
+        roll.iter()
+            .filter(|r| (85_000..91_500).contains(&r.0))
+            .all(|r| (-0.004..0.16).contains(&r.1))
+    );
+
+    // Right: roll reaches -1.0 exactly, once, and never goes above 0.16; pitch
+    // stays near rest, between -0.21 and -0.17.
+    assert_eq!(reaches(&roll, -0.95, -0.5), [91_753]);
+    assert_eq!(reaches(&roll, -1.0, -0.5), [91_758]);
+    let max = roll.iter().map(|r| r.1).fold(f32::MIN, f32::max);
+    assert!((0.15..0.16).contains(&max), "{max}");
+    assert!(
+        pitch
+            .iter()
+            .filter(|p| p.0 > 91_500)
+            .all(|p| (-0.21..-0.17).contains(&p.1))
+    );
+
+    // With the vendor inverts on, the same base sent forward as -1.0
+    // (`device-push.log`). A normally mounted base with no invert anywhere is
+    // inferred, not flown, to send the signs of the inverts-on case: forward
+    // negative, right positive, as DCS's stock helicopters read +2001 as aft and
+    // +2002 as right.
+    let pushed = axis(&commands("device-push.log"), Command::PITCH);
+    assert_eq!(pushed.iter().map(|p| p.1).fold(f32::MAX, f32::min), -1.0);
+}
+
+// ---- (g) A scripted hold with the stick untouched ----
+
+/// The frames after a spawn's `ed_fm_configure` that show whether DCS's
+/// force-feedback option was on: with it on, DCS reads the stick-force ids once
+/// per simulation step and once more per rendered frame; with it off, once per
+/// step. Returns how many of the frames 1 to 59 after the configure read 2123
+/// twice.
+fn double_reads(name: &str) -> usize {
+    let all = calls(&fixture(name));
+    let cfg = all
+        .iter()
+        .find(|c| c.export == Export::Configure)
+        .unwrap()
+        .frame;
+    let mut per_frame = std::collections::BTreeMap::new();
+    for c in &all {
+        if c.export == Export::GetParam
+            && c.arg("param_enum").and_then(replay::Value::u32) == Some(2123)
+            && (cfg + 1..cfg + 60).contains(&c.frame)
+        {
+            *per_frame.entry(c.frame).or_insert(0) += 1;
+        }
+    }
+    assert_eq!(per_frame.len(), 59, "{name}: a read in every frame");
+    per_frame.values().filter(|&&n| n == 2).count()
+}
+
+#[test]
+fn a_scripted_pitch_hold_stands_until_the_device_next_sends_pitch_with_the_option_on_and_off() {
+    // DCS 2.9.34.31370, `efm-probe` hot start, the probe asking for no force. A
+    // script sent `LoSetCommand(2001, 0.3125)` at 26.75 s (on) and 26.41 s (off)
+    // after the configure; the owner kept his hands off the stick until he was
+    // asked to move it, at 85 s and 90 s.
+    assert_eq!(double_reads("device-hold.log"), 20);
+    assert_eq!(double_reads("device-hold-ffb-off.log"), 0);
+
+    // (fixture, hold frame, next pitch frame and value, roll frames in between)
+    let cases: [(&str, u64, u64, f32, &[u64]); 2] = [
+        ("device-hold.log", 49_591, 59_666, -0.047_729_492, &[]),
+        (
+            "device-hold-ffb-off.log",
+            68_245,
+            79_117,
+            0.048_400_88,
+            &[74_157, 74_326, 75_832, 75_999],
+        ),
+    ];
+    for (name, hold, next, value, rolls) in cases {
+        let cmds = commands(name);
+        let i = cmds
+            .iter()
+            .position(|c| c.1 == Command::PITCH && c.2 == 0.3125)
+            .unwrap_or_else(|| panic!("{name}: no hold"));
+        assert_eq!(cmds[i].0, hold, "{name}");
+        // The next pitch value ends the hold: 60.45 s (on) and 65.23 s (off)
+        // later, at DCS's step of 0.006 s.
+        let n = cmds[i + 1..]
+            .iter()
+            .find(|c| c.1 == Command::PITCH)
+            .unwrap();
+        assert_eq!((n.0, n.2), (next, value), "{name}");
+        // Until then DCS sends no pitch. Roll values in between (drifts of
+        // 3e-4 with the option off) leave the pitch hold standing.
+        let between: Vec<&(u64, i32, f32)> =
+            cmds[i + 1..].iter().take_while(|c| c.0 < next).collect();
+        assert!(between.iter().all(|c| c.1 == Command::ROLL), "{name}");
+        let mut frames: Vec<u64> = between.iter().map(|c| c.0).collect();
+        frames.dedup();
+        assert_eq!(frames, rolls, "{name}");
+        assert!(
+            between.iter().all(|c| (-0.027..-0.026).contains(&c.2)),
+            "{name}"
+        );
+    }
 }

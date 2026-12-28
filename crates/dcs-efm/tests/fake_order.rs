@@ -1120,7 +1120,7 @@ const UH60A_FIXTURES: [&str; 20] = [
 
 /// The fixtures of the probe on DCS's `MI-24W` shape, whose collision shell has
 /// the wheel cells its posts name.
-const MI24W_FIXTURES: [&str; 11] = [
+const MI24W_FIXTURES: [&str; 14] = [
     "air-inertia-neg.log",
     "air-inertia.log",
     "cockpit-noshape.log",
@@ -1128,6 +1128,9 @@ const MI24W_FIXTURES: [&str; 11] = [
     "contact.log",
     "detach-fixed.log",
     "detach.log",
+    "device-hold-ffb-off.log",
+    "device-hold.log",
+    "device-noinvert.log",
     "fixed-hot.log",
     "refuel-half-scaled.log",
     "refuel-half.log",
